@@ -36,8 +36,8 @@ explicit loads for the data and stack selectors. In GDB, step through
 normalize error-code and no-error-code frames, save general registers, and
 pass the frame to C. A breakpoint (vector 3) returns with `iretd`; other CPU
 exceptions print the vector, error code, and fault address before halting.
-These handlers assume flat ring-0 segments. Hardware IRQs remain disabled;
-PIC/timer setup, paging, and user mode are later lessons.
+These handlers assume flat ring-0 segments. PIC remapping puts hardware IRQs at vectors 32–47, leaving CPU exceptions
+intact. Only PIT channel 0 is unmasked; the boot demo waits for four IRQs.
 
 Run `make check` with Python 3 and QEMU installed. It checks normal boot
 and then boots a separate kernel that takes an `int3`, proves execution

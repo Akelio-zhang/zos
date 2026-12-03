@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 EXPECTED = {
-    "normal": ["Hello, OS kernel!", "ZOS ready"],
+    "normal": ["Hello, OS kernel!", "PIT: ", "ZOS ready"],
     "exceptions": [
         "Hello, OS kernel!",
         "CPU exception 3: error=0x0",
@@ -79,7 +79,13 @@ def check(qemu, kernel, mode):
                             if all(any(line.startswith(s) for line in lines)
                                    for s in EXPECTED[mode]):
                                 forbidden = "CPU exception" if mode == "normal" else "ZOS ready"
-                                if forbidden not in screen:
+                                if (forbidden not in screen and
+                                        (mode != "normal" or any(
+                                            line.startswith("PIT: ") and
+                                            line.split()[1].isdigit() and
+                                            int(line.split()[1]) >= 4
+                                            for line in screen.splitlines()
+                                        ))):
                                     print(f"{mode}: PASS")
                                     return
                         time.sleep(0.05)

@@ -3,6 +3,7 @@
 #include "debug.h"
 #include "gdt.h"
 #include "idt.h"
+#include "irq.h"
 
 int kern_entry()
 {
@@ -18,6 +19,13 @@ int kern_entry()
     asm volatile ("movw $0x18, %%ax; movw %%ax, %%ds" : : : "ax", "memory");
     panic("Expected a general protection fault");
 #endif
+    pic_init();
+    pit_init();
+    irq_enable();
+    while (pit_ticks() < 4)
+        asm volatile ("hlt");
+    irq_disable();
+    printk("PIT: %u ticks\n", pit_ticks());
     printk("ZOS ready\n");
 
     return 0;
