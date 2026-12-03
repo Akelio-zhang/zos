@@ -7,6 +7,7 @@
 #include "pmm.h"
 #include "vmm.h"
 #include "heap.h"
+#include "thread.h"
 
 static void check_pmm(void)
 {
@@ -50,6 +51,40 @@ static void check_heap(void)
     printk("Heap: split and coalesce\n");
 }
 
+static volatile unsigned int thread_stage;
+
+static void worker_a(void)
+{
+    thread_stage = 1;
+    while (thread_stage != 2)
+        asm volatile ("pause");
+    thread_stage = 3;
+}
+
+static void worker_b(void)
+{
+    assert(thread_stage == 1, "Timer did not enter the first thread");
+    thread_stage = 2;
+}
+
+static void check_threads(void)
+{
+    struct thread *a, *b;
+
+    threads_init();
+    a = thread_create(worker_a);
+    b = thread_create(worker_b);
+    assert(a && b, "Could not create threads");
+    irq_enable();
+    while (!thread_finished(a) || !thread_finished(b))
+        asm volatile ("hlt");
+    irq_disable();
+    assert(thread_stage == 3, "First thread did not resume");
+    thread_reap(a);
+    thread_reap(b);
+    printk("Threads: timer preemption and reap\n");
+}
+
 int kern_entry(void)
 {
     gdt_init();
@@ -77,6 +112,7 @@ int kern_entry(void)
     check_vmm();
     heap_init();
     check_heap();
+    check_threads();
     printk("ZOS ready\n");
 
     return 0;

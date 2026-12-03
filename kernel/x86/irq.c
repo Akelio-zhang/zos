@@ -1,5 +1,6 @@
 #include "irq.h"
 #include "common.h"
+#include "thread.h"
 
 #define PIC1 0x20
 #define PIC2 0xA0
@@ -60,4 +61,7 @@ void irq_dispatch(unsigned int irq)
     if (irq >= 8)
         outb(PIC2, PIC_EOI);
     outb(PIC1, PIC_EOI);
+    /* Acknowledge before switching stacks: this IRQ frame may return later. */
+    if (irq == 0)
+        threads_on_tick();
 }

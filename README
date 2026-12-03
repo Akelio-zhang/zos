@@ -60,3 +60,11 @@ cross an unmapped page, and tears the user page table down again.
 
 The kernel heap is a deliberately bounded first-fit arena backed by one
 frame. A boot check verifies alignment, splitting, and coalescing.
+
+## Kernel threads
+
+PIT ticks drive a round-robin scheduler after the PIC has acknowledged the
+interrupt. Each thread gets a separate 4 KiB stack; all share the kernel
+address space. The first test thread busy-waits without yielding until
+the second advances its state. The first then resumes, both return, and
+the boot thread reaps them. This is single-CPU and uses no FPU/SIMD state.
