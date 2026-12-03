@@ -10,6 +10,7 @@
 #include "thread.h"
 #include "string.h"
 #include "user.h"
+#include "elf_user.h"
 
 static void check_pmm(void)
 {
@@ -112,6 +113,24 @@ static void check_user(void)
     printk("Ring 3: fault isolated\n");
 }
 
+extern const uint8_t echo_elf_start[], echo_elf_end[];
+
+static void run_echo(void)
+{
+    const char *const first[] = {"echo", "hello", "ZOS"};
+    const char *const second[] = {"echo", "again"};
+    uint32_t size = echo_elf_end - echo_elf_start;
+    int status;
+
+    status = elf_run(echo_elf_start, size, 3, first);
+    assert(status == 0, "First echo failed");
+    printk("echo: exit %d\n", status);
+
+    status = elf_run(echo_elf_start, size, 2, second);
+    assert(status == 0, "Second echo failed");
+    printk("echo: exit %d\n", status);
+}
+
 int kern_entry(void)
 {
     gdt_init();
@@ -141,6 +160,7 @@ int kern_entry(void)
     check_heap();
     check_threads();
     check_user();
+    run_echo();
     printk("ZOS ready\n");
 
     return 0;

@@ -76,3 +76,15 @@ transitions. The DPL-3 interrupt gate at `int 0x80` accepts `write` and
 `exit`. A kernel-side launcher runs one foreground task at a time in the
 user window. Tests verify a valid write, rejection of a kernel pointer,
 normal exit, and a user page fault that returns control to the kernel.
+
+## Milestone: a user-space echo
+
+The build produces a standalone `build/user/echo.elf` and embeds it in the
+kernel as an in-memory executable. The ELF loader maps PT_LOAD segments,
+constructs a user stack with argc/argv, and enters Ring 3. The user program
+joins its arguments, writes the result through the syscall gate, and exits.
+
+`make check` verifies `hello ZOS` and exit status 0, then launches the same
+ELF again with different arguments to verify that the first run left no
+stale user mappings. There is no shell, filesystem, or concurrent user-task
+scheduler in this milestone.
