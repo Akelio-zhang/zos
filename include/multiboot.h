@@ -3,6 +3,8 @@
 
 #include "types.h"
 
+#define MULTIBOOT_INFO_ELF (1U << 5)
+
 /**
  * 启动后，在32位内核进入点，机器状态如下：
  *   1. CS 指向基地址为 0x00000000，限长为4G – 1的代码段描述符。
@@ -17,7 +19,7 @@
 
 typedef
 struct multiboot_t {
-    uint32_t flags;         // Multiboot 的版本信息
+    uint32_t flags;         // 标记哪些信息字段有效
     /** 
      * 从 BIOS 获知的可用内存
      *

@@ -8,34 +8,24 @@ SECTIONS
     /* 段起始位置 */
 
     . = 0x100000;
+    .multiboot : { KEEP(*(.multiboot)) }
     .text :
     {
-        *(.text)
+        *(.text .text.*)
         . = ALIGN(4096);
     }
 
     .data :
     {
-        *(.data)
-        *(.rodata)
+        *(.data .data.*)
+        *(.rodata .rodata.*)
         . = ALIGN(4096);
     }
 
     .bss :
     {
-        *(.bss)
-        . = ALIGN(4096);
-    }
-
-    .stab :
-    {
-        *(.stab)
-        . = ALIGN(4096);
-    }
-    
-    .stabstr :
-    {
-        *(.stabstr)
+        *(.bss .bss.*)
+        *(COMMON)
         . = ALIGN(4096);
     }
 

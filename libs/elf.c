@@ -1,45 +1,57 @@
-#include "common.h"
-#include "string.h"
 #include "elf.h"
 
-// 从 multiboot_t 结构获取ELF信息
+#define SHT_SYMTAB 2
+#define SHT_STRTAB 3
+#define STT_FUNC 2
+
 elf_t elf_from_multiboot(multiboot_t *mb)
 {
-    int i;
-    elf_t elf;
-    elf_section_header_t *sh = (elf_section_header_t*)mb->addr;
+    uint32_t i;
+    elf_t elf = {0};
+    const elf_section_header_t *sections;
 
-    uint32_t shstrtab = sh[mb->shndx].addr;
+    if (!mb || !(mb->flags & MULTIBOOT_INFO_ELF) ||
+        !mb->addr || mb->size != sizeof(*sections))
+        return elf;
+
+    sections = (const elf_section_header_t *)mb->addr;
     for (i = 0; i < mb->num; i++) {
-        const char *name = (const char *)(shstrtab + sh[i].name);
-        // 在 GRUB 提供的 multiboot 信息中寻找内核 ELF 格式所提取的字符串表和符号表
-        if (strcmp(name, ".strtab") == 0) {
-            elf.strtab = (const char *)sh[i].addr;
-            elf.strtabsz = sh[i].size;
-        }
-        if (strcmp(name, ".symtab") == 0) {
-            elf.symtab = (elf_symbol_t*)sh[i].addr;
-            elf.symtabsz = sh[i].size;
-        }
-    }
+        const elf_section_header_t *sym = &sections[i];
+        const elf_section_header_t *str;
 
+        if (sym->type != SHT_SYMTAB || !sym->addr ||
+            sym->entsize != sizeof(elf_symbol_t) || sym->link >= mb->num)
+            continue;
+
+        str = &sections[sym->link];
+        if (str->type != SHT_STRTAB || !str->addr || !str->size)
+            continue;
+
+        elf.symtab = (elf_symbol_t *)sym->addr;
+        elf.symtabsz = sym->size;
+        elf.strtab = (const char *)str->addr;
+        elf.strtabsz = str->size;
+        break;
+    }
     return elf;
 }
 
-// 查看ELF的符号信息
 const char *elf_lookup_symbol(uint32_t addr, elf_t *elf)
 {
-    int i;
+    uint32_t i;
 
-    for (i = 0; i < (elf->symtabsz / sizeof(elf_symbol_t)); i++) {
-        if (ELF32_ST_TYPE(elf->symtab[i].info) != 0x2) {
-              continue;
-        }
-        // 通过函数调用地址查到函数的名字(地址在该函数的代码段地址区间之内)
-        if ( (addr >= elf->symtab[i].value) && (addr < (elf->symtab[i].value + elf->symtab[i].size)) ) {
-            return (const char *)((uint32_t)elf->strtab + elf->symtab[i].name);
+    for (i = 0; i < elf->symtabsz / sizeof(elf_symbol_t); i++) {
+        const elf_symbol_t *sym = &elf->symtab[i];
+        uint32_t end;
+
+        if (ELF32_ST_TYPE(sym->info) != STT_FUNC ||
+            addr < sym->value || addr - sym->value >= sym->size)
+            continue;
+
+        for (end = sym->name; end < elf->strtabsz; end++) {
+            if (elf->strtab[end] == '\0')
+                return &elf->strtab[sym->name];
         }
     }
-
     return NULL;
 }
