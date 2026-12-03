@@ -44,3 +44,9 @@ and then boots a separate kernel that takes an `int3`, proves execution
 resumed, and loads an out-of-range selector to verify that the CPU-pushed
 general protection error code is reported as `0x18`. Both runs check the
 VGA console headlessly and expect the kernel to end halted.
+
+## Physical pages
+
+The frame allocator uses the Multiboot memory map, tracks only the first
+64 MiB, and excludes low memory, the loaded kernel, and boot/ELF metadata.
+A boot check allocates two distinct frames and verifies zeroed frame reuse.

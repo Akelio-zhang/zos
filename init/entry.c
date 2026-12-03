@@ -4,8 +4,23 @@
 #include "gdt.h"
 #include "idt.h"
 #include "irq.h"
+#include "pmm.h"
 
-int kern_entry()
+static void check_pmm(void)
+{
+    uint32_t a = pmm_alloc(), b = pmm_alloc(), c;
+
+    assert(a && b && a != b, "Physical allocator did not return distinct pages");
+    *(uint8_t *)a = 0xA5;
+    pmm_free(a);
+    c = pmm_alloc();
+    assert(c == a && *(uint8_t *)c == 0, "Physical frame reuse failed");
+    pmm_free(b);
+    pmm_free(c);
+    printk("PMM: allocate, free, reuse\n");
+}
+
+int kern_entry(void)
 {
     gdt_init();
     init_debug();
@@ -26,6 +41,8 @@ int kern_entry()
         asm volatile ("hlt");
     irq_disable();
     printk("PIT: %u ticks\n", pit_ticks());
+    pmm_init(glb_mboot_ptr);
+    check_pmm();
     printk("ZOS ready\n");
 
     return 0;
