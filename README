@@ -42,7 +42,7 @@ intact. Only PIT channel 0 is unmasked; the boot demo waits for four IRQs.
 Run `make check` with Python 3 and QEMU installed. It checks normal boot
 and then boots a separate kernel that takes an `int3`, proves execution
 resumed, and loads an out-of-range selector to verify that the CPU-pushed
-general protection error code is reported as `0x18`. Both runs check the
+general protection error code is reported as `0x30`. Both runs check the
 VGA console headlessly and expect the kernel to end halted.
 
 ## Physical pages
@@ -68,3 +68,11 @@ interrupt. Each thread gets a separate 4 KiB stack; all share the kernel
 address space. The first test thread busy-waits without yielding until
 the second advances its state. The first then resumes, both return, and
 the boot thread reaps them. This is single-CPU and uses no FPU/SIMD state.
+
+## User-mode boundary
+
+Ring-3 segments and a TSS provide a separate kernel stack on privilege
+transitions. The DPL-3 interrupt gate at `int 0x80` accepts `write` and
+`exit`. A kernel-side launcher runs one foreground task at a time in the
+user window. Tests verify a valid write, rejection of a kernel pointer,
+normal exit, and a user page fault that returns control to the kernel.

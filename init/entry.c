@@ -8,6 +8,8 @@
 #include "vmm.h"
 #include "heap.h"
 #include "thread.h"
+#include "string.h"
+#include "user.h"
 
 static void check_pmm(void)
 {
@@ -85,6 +87,31 @@ static void check_threads(void)
     printk("Threads: timer preemption and reap\n");
 }
 
+extern const uint8_t user_probe[], user_probe_end[];
+extern const uint8_t user_fault_probe[], user_fault_probe_end[];
+
+static int run_probe(const uint8_t *code, uint32_t bytes)
+{
+    uint32_t page = vmm_map_user(USER_BASE, 0);
+    int status;
+
+    assert(page && bytes <= PAGE_SIZE, "Cannot map user probe");
+    assert(vmm_map_user(USER_LIMIT - PAGE_SIZE, 1), "Cannot map user stack");
+    memcpy((uint8_t *)page, code, bytes);
+    status = user_enter(USER_BASE, USER_LIMIT);
+    vmm_clear_user();
+    return status;
+}
+
+static void check_user(void)
+{
+    assert(run_probe(user_probe, user_probe_end - user_probe) == 0,
+           "Failed user write or exit");
+    assert(run_probe(user_fault_probe, user_fault_probe_end - user_fault_probe) == 142,
+           "User page fault did not return to the kernel");
+    printk("Ring 3: fault isolated\n");
+}
+
 int kern_entry(void)
 {
     gdt_init();
@@ -95,8 +122,8 @@ int kern_entry(void)
 #ifdef ZOS_TEST_EXCEPTIONS
     asm volatile ("int3" : : : "memory");
     printk("Returned from breakpoint\n");
-    /* Index 3 lies beyond our three-entry GDT. CPU raises #GP(0x18). */
-    asm volatile ("movw $0x18, %%ax; movw %%ax, %%ds" : : : "ax", "memory");
+    /* Index 6 lies beyond our six-entry GDT. CPU raises #GP(0x30). */
+    asm volatile ("movw $0x30, %%ax; movw %%ax, %%ds" : : : "ax", "memory");
     panic("Expected a general protection fault");
 #endif
     pic_init();
@@ -113,6 +140,7 @@ int kern_entry(void)
     heap_init();
     check_heap();
     check_threads();
+    check_user();
     printk("ZOS ready\n");
 
     return 0;

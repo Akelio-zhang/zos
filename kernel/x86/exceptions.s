@@ -27,8 +27,28 @@ irq_%+irq:
     %assign irq irq + 1
 %endrep
 
+global syscall_stub
+syscall_stub:
+    push dword 0
+    push dword 0x80
+    jmp trap_common
+
 trap_common:
     pushad
+    xor eax, eax
+    mov ax, ds
+    push eax
+    mov ax, es
+    push eax
+    mov ax, fs
+    push eax
+    mov ax, gs
+    push eax
+    mov ax, 0x10              ; KERNEL_DS from gdt.h
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
     mov ebx, esp               ; EBX is callee-saved in the C ABI.
     cld
     and esp, -16
@@ -36,6 +56,14 @@ trap_common:
     push ebx
     call trap_dispatch
     mov esp, ebx
+    pop eax
+    mov gs, ax
+    pop eax
+    mov fs, ax
+    pop eax
+    mov es, ax
+    pop eax
+    mov ds, ax
     popad
     add esp, 8                 ; Drop the vector and normalized error code.
     iretd
