@@ -13,12 +13,33 @@ static uint64_t gdt[] = {
     0,
     0x00cf9a000000ffffULL,
     0x00cf92000000ffffULL,
+    0x00cffa000000ffffULL, /* Ring-3 code. */
+    0x00cff2000000ffffULL, /* Ring-3 data. */
+    0,                    /* TSS descriptor, filled at boot. */
 };
+
+/* The hardware uses SS0:ESP0 on transitions back to Ring 0.
+ * No hardware task switching, and no user I/O permission bitmap.
+ */
+static struct {
+    uint32_t prev, esp0, ss0, unused[22];
+    uint16_t trap, iomap;
+} __attribute__((packed)) tss;
+static uint8_t ring0_stack[8192] __attribute__((aligned(16)));
 
 extern void gdt_load(const struct gdtr *ptr, uint32_t code, uint32_t data);
 
 void gdt_init(void)
 {
     const struct gdtr ptr = {sizeof(gdt) - 1, (uint32_t)gdt};
+    const uint32_t base = (uint32_t)&tss;
+    const uint16_t selector = TSS_SEL;
+
+    tss.ss0 = KERNEL_DS;
+    tss.esp0 = (uint32_t)(ring0_stack + sizeof(ring0_stack));
+    tss.iomap = sizeof(tss);
+    gdt[5] = (sizeof(tss) - 1) | ((uint64_t)(base & 0xFFFFFF) << 16) |
+             (0x89ULL << 40) | ((uint64_t)(base >> 24) << 56);
     gdt_load(&ptr, KERNEL_CS, KERNEL_DS);
+    asm volatile ("ltr %0" : : "rm" (selector) : "memory");
 }

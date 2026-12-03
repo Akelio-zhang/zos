@@ -36,11 +36,55 @@ explicit loads for the data and stack selectors. In GDB, step through
 normalize error-code and no-error-code frames, save general registers, and
 pass the frame to C. A breakpoint (vector 3) returns with `iretd`; other CPU
 exceptions print the vector, error code, and fault address before halting.
-These handlers assume flat ring-0 segments. Hardware IRQs remain disabled;
-PIC/timer setup, paging, and user mode are later lessons.
+These handlers assume flat ring-0 segments. PIC remapping puts hardware IRQs at vectors 32–47, leaving CPU exceptions
+intact. Only PIT channel 0 is unmasked; the boot demo waits for four IRQs.
 
 Run `make check` with Python 3 and QEMU installed. It checks normal boot
 and then boots a separate kernel that takes an `int3`, proves execution
 resumed, and loads an out-of-range selector to verify that the CPU-pushed
-general protection error code is reported as `0x18`. Both runs check the
+general protection error code is reported as `0x30`. Both runs check the
 VGA console headlessly and expect the kernel to end halted.
+
+## Physical pages
+
+The frame allocator uses the Multiboot memory map, tracks only the first
+64 MiB, and excludes low memory, the loaded kernel, and boot/ELF metadata.
+A boot check allocates two distinct frames and verifies zeroed frame reuse.
+
+## Virtual memory
+
+The kernel identity-maps the first 64 MiB as supervisor-only (except the
+null page). A single 4 MiB window starting at `0x40000000` is reserved
+for user mappings. The boot check verifies aliasing, rejects reads that
+cross an unmapped page, and tears the user page table down again.
+
+The kernel heap is a deliberately bounded first-fit arena backed by one
+frame. A boot check verifies alignment, splitting, and coalescing.
+
+## Kernel threads
+
+PIT ticks drive a round-robin scheduler after the PIC has acknowledged the
+interrupt. Each thread gets a separate 4 KiB stack; all share the kernel
+address space. The first test thread busy-waits without yielding until
+the second advances its state. The first then resumes, both return, and
+the boot thread reaps them. This is single-CPU and uses no FPU/SIMD state.
+
+## User-mode boundary
+
+Ring-3 segments and a TSS provide a separate kernel stack on privilege
+transitions. The DPL-3 interrupt gate at `int 0x80` accepts `write` and
+`exit`. A kernel-side launcher runs one foreground task at a time in the
+user window. Tests verify a valid write, rejection of a kernel pointer,
+normal exit, and a user page fault that returns control to the kernel.
+
+## Milestone: a user-space echo
+
+The build produces a standalone `build/user/echo.elf` and embeds it in the
+kernel as an in-memory executable. The ELF loader maps PT_LOAD segments,
+constructs a user stack with argc/argv, and enters Ring 3. The user program
+joins its arguments, writes the result through the syscall gate, and exits.
+
+`make check` verifies `hello ZOS` and exit status 0, then launches the same
+ELF again with different arguments to verify that the first run left no
+stale user mappings. There is no shell, filesystem, or concurrent user-task
+scheduler in this milestone.
