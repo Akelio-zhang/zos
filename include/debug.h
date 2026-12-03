@@ -20,7 +20,7 @@
 void init_debug();
 
 // 打印当前的函数调用栈信息
-void panic(const char *msg);
+void panic(const char *msg) __attribute__((noreturn));
 
 // 打印当前的段存器值
 void print_cur_status();

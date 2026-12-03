@@ -45,3 +45,9 @@ debug: $(KERNEL)
 
 clean:
 	$(RM) -r $(BUILD)
+
+.PHONY: check
+check: $(KERNEL)
+	$(MAKE) BUILD=$(BUILD)/exceptions CPPFLAGS="$(CPPFLAGS) -DZOS_TEST_EXCEPTIONS" all
+	python3 scripts/check_boot.py "$(QEMU)" "$(KERNEL)" normal
+	python3 scripts/check_boot.py "$(QEMU)" "$(BUILD)/exceptions/hx_kernel" exceptions
