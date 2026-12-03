@@ -22,3 +22,10 @@ For source-level debugging run `make debug` in one terminal and
 `gdb -x scripts/gdbinit` in another. GDB stops at `kern_entry`.
 
 Original reference: http://wiki.0xffffff.org
+
+## Protected mode: segmentation
+
+`gdt_init` installs a kernel-owned GDT with a null entry and flat ring-0 code
+and data segments. `gdt_load` uses `lgdt`, a far return to reload CS, and
+explicit loads for the data and stack selectors. In GDB, step through
+`gdt_load` and inspect the segment registers (expected CS=0x08, DS/SS=0x10).
