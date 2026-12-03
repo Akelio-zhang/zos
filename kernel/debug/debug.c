@@ -1,6 +1,7 @@
 #include "debug.h"
 
-static void print_stack_trace();
+static void print_stack_trace(void);
+extern uint8_t stack_bottom[], stack_top[];
 
 static elf_t kernel_elf;
 
@@ -37,17 +38,24 @@ void panic(const char *msg)
     printk("***\n");
     
     // 致命错误发生后打印栈信息后停止在这里
-    while(1);
+    for (;;)
+        asm volatile ("cli; hlt");
 }
 
-void print_stack_trace()
+static void print_stack_trace(void)
 {
-    uint32_t *ebp, *eip;
+    uint32_t frame;
 
-    asm volatile ("mov %%ebp, %0" : "=r" (ebp));
-    while (ebp) {
-        eip = ebp + 1;
-        printk("   [0x%x] %s\n", *eip, elf_lookup_symbol(*eip, &kernel_elf));
-        ebp = (uint32_t*)*ebp;
+    asm volatile ("mov %%ebp, %0" : "=r" (frame));
+    while (frame >= (uint32_t)stack_bottom &&
+           frame <= (uint32_t)stack_top - 2 * sizeof(uint32_t) &&
+           !(frame & 3)) {
+        const uint32_t *words = (const uint32_t *)frame;
+        const char *symbol = elf_lookup_symbol(words[1], &kernel_elf);
+
+        printk("   [0x%x] %s\n", words[1], symbol ? symbol : "?");
+        if (words[0] <= frame)
+            break;
+        frame = words[0];
     }
 }

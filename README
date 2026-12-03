@@ -1,2 +1,46 @@
-A toy kernel named ZOS.
-Reference: http://wiki.0xffffff.org 
+# ZOS
+
+A small 32-bit x86 teaching kernel. NASM enters protected-mode C through
+Multiboot v1; the kernel prints to a VGA text console.
+
+## Build and run
+
+On Debian/Ubuntu x86-64, install `gcc binutils make nasm qemu-system-x86`.
+This is a freestanding ELF32 build; it does not link a host C library.
+On non-x86 hosts use an i386-capable GCC/binutils cross toolchain
+(e.g. `make CC=i686-elf-gcc LD=i686-elf-ld`) or an x86-64 Linux VM.
+
+    make -j
+    make qemu
+
+The build writes `build/hx_kernel` and QEMU loads it directly as a Multiboot
+kernel. No root access or disk-image writes are needed. The checked-in floppy
+image is historical and is not used by these targets. Use `make qemu-nox` for
+a curses terminal that can show the VGA display (QEMU curses support required).
+
+For source-level debugging run `make debug` in one terminal and
+`gdb -x scripts/gdbinit` in another. GDB stops at `kern_entry`.
+
+Original reference: http://wiki.0xffffff.org
+
+## Protected mode: segmentation
+
+`gdt_init` installs a kernel-owned GDT with a null entry and flat ring-0 code
+and data segments. `gdt_load` uses `lgdt`, a far return to reload CS, and
+explicit loads for the data and stack selectors. In GDB, step through
+`gdt_load` and inspect the segment registers (expected CS=0x08, DS/SS=0x10).
+
+## Protected mode: CPU exceptions
+
+`idt_init` installs interrupt gates for vectors 0–31. The assembly stubs
+normalize error-code and no-error-code frames, save general registers, and
+pass the frame to C. A breakpoint (vector 3) returns with `iretd`; other CPU
+exceptions print the vector, error code, and fault address before halting.
+These handlers assume flat ring-0 segments. Hardware IRQs remain disabled;
+PIC/timer setup, paging, and user mode are later lessons.
+
+Run `make check` with Python 3 and QEMU installed. It checks normal boot
+and then boots a separate kernel that takes an `int3`, proves execution
+resumed, and loads an out-of-range selector to verify that the CPU-pushed
+general protection error code is reported as `0x18`. Both runs check the
+VGA console headlessly and expect the kernel to end halted.
