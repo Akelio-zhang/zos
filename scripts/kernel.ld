@@ -29,6 +29,8 @@ SECTIONS
         . = ALIGN(4096);
     }
 
+    kernel_end = .;
+
     /DISCARD/ : { *(.comment) *(.eh_frame) }
 }
 

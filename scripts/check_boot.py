@@ -8,12 +8,15 @@ import time
 from pathlib import Path
 
 EXPECTED = {
-    "normal": ["Hello, OS kernel!", "ZOS ready"],
+    "normal": ["Hello, OS kernel!", "PIT: ", "PMM: ", "VMM: ", "Heap: ", "Threads: ",
+               "Ring 3: syscall write", "CPU exception 14: error=0x5",
+               "Ring 3: fault isolated", "hello ZOS", "echo: exit 0",
+               "again", "echo: exit 0", "ZOS ready"],
     "exceptions": [
         "Hello, OS kernel!",
         "CPU exception 3: error=0x0",
         "Returned from breakpoint",
-        "CPU exception 13: error=0x18",
+        "CPU exception 13: error=0x30",
         "*** System panic: Unhandled CPU exception",
     ],
 }
@@ -76,10 +79,21 @@ def check(qemu, kernel, mode):
                                                 **{"command-line": "info registers"})
                         if "HLT=1" in registers:
                             lines = iter(screen.splitlines())
-                            if all(any(line.startswith(s) for line in lines)
+                            def matches(line, expected):
+                                if expected in {"hello ZOS", "again", "echo: exit 0"}:
+                                    return line == expected
+                                return line.startswith(expected)
+
+                            if all(any(matches(line, s) for line in lines)
                                    for s in EXPECTED[mode]):
-                                forbidden = "CPU exception" if mode == "normal" else "ZOS ready"
-                                if forbidden not in screen:
+                                forbidden = "System panic:" if mode == "normal" else "ZOS ready"
+                                if (forbidden not in screen and
+                                        (mode != "normal" or any(
+                                            line.startswith("PIT: ") and
+                                            line.split()[1].isdigit() and
+                                            int(line.split()[1]) >= 4
+                                            for line in screen.splitlines()
+                                        ))):
                                     print(f"{mode}: PASS")
                                     return
                         time.sleep(0.05)
