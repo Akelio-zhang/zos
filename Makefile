@@ -1,66 +1,47 @@
-#!Makefile
-
-C_SOURCES = $(shell find . -name "*.c")
-C_OBJECTS = $(patsubst %.c, %.o, $(C_SOURCES))
-S_SOURCES = $(shell find . -name "*.s")
-S_OBJECTS = $(patsubst %.s, %.o, $(S_SOURCES))
+.DEFAULT_GOAL := all
 
 CC = gcc
 LD = ld
-ASM = nasm
+NASM ?= nasm
+QEMU ?= qemu-system-i386
+BUILD := build
+KERNEL := $(BUILD)/hx_kernel
 
-C_FLAGS = -c -Wall -m32 -ggdb -gstabs+ -nostdinc -fno-builtin -fno-stack-protector -I include
-LD_FLAGS = -T scripts/kernel.ld -m elf_i386 -nostdlib
-ASM_FLAGS = -f elf -g -F stabs
+C_SOURCES := $(sort $(shell find drivers init kernel libs -name '*.c'))
+S_SOURCES := boot/boot.s $(sort $(shell find kernel -name '*.s'))
+C_OBJECTS := $(C_SOURCES:%.c=$(BUILD)/%.o)
+S_OBJECTS := $(S_SOURCES:%.s=$(BUILD)/%.o)
+OBJECTS := $(S_OBJECTS) $(C_OBJECTS)
 
-all: $(S_OBJECTS) $(C_OBJECTS) link update_image
+KERNEL_CFLAGS := -std=gnu89 -m32 -march=i386 -Wall -ffreestanding -g \
+                 -fno-pie -fno-stack-protector -fno-omit-frame-pointer \
+                 -fno-asynchronous-unwind-tables -Iinclude
+QEMU_FLAGS := -kernel $(KERNEL)
 
-.c.o:
-	@echo 编译代码文件 $< ...
-	$(CC) $(C_FLAGS) $< -o $@
+.PHONY: all clean qemu qemu-nox debug
+all: $(KERNEL)
 
-.s.o:
-	@echo 编译汇编文件 $< ...
-	$(ASM) $(ASM_FLAGS) $<
+$(KERNEL): $(OBJECTS) scripts/kernel.ld Makefile
+	$(LD) -T scripts/kernel.ld -m elf_i386 -nostdlib $(OBJECTS) -o $@
 
-link:
-	@echo 链接内核文件...
-	$(LD) $(LD_FLAGS) $(S_OBJECTS) $(C_OBJECTS) -o hx_kernel
+$(BUILD)/%.o: %.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(KERNEL_CFLAGS) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-.PHONY:clean
+$(BUILD)/%.o: %.s Makefile
+	@mkdir -p $(@D)
+	$(NASM) -f elf32 -g -F dwarf $< -o $@
+
+-include $(C_OBJECTS:.o=.d)
+
+qemu: $(KERNEL)
+	$(QEMU) $(QEMU_FLAGS)
+
+qemu-nox: $(KERNEL)
+	$(QEMU) $(QEMU_FLAGS) -display curses
+
+debug: $(KERNEL)
+	$(QEMU) $(QEMU_FLAGS) -S -gdb tcp:127.0.0.1:1234
+
 clean:
-	$(RM) $(S_OBJECTS) $(C_OBJECTS) hx_kernel
-
-.PHONY:update_image
-update_image:
-	sudo mount floppy.img /mnt/kernel
-	sudo cp hx_kernel /mnt/kernel/hx_kernel
-	sleep 1
-	sudo umount /mnt/kernel
-
-.PHONY:mount_image
-mount_image:
-	sudo mount floppy.img /mnt/kernel
-
-.PHONY:umount_image
-umount_image:
-	sudo umount /mnt/kernel
-
-.PHONY:qemu
-qemu:
-	qemu -fda floppy.img -boot a
-
-.PHONY:qemu-nox
-qemu-nox:
-	qemu -nographic -fda floppy.img -boot a
-
-.PHONY:bochs
-bochs:
-	bochs -f tools/bochsrc.txt
-
-.PHONY:debug
-debug:
-	qemu -S -s -fda floppy.img -boot a &
-	sleep 1
-	cgdb -x scripts/gdbinit
-
+	$(RM) -r $(BUILD)

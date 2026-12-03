@@ -1,2 +1,24 @@
-A toy kernel named ZOS.
-Reference: http://wiki.0xffffff.org 
+# ZOS
+
+A small 32-bit x86 teaching kernel. NASM enters protected-mode C through
+Multiboot v1; the kernel prints to a VGA text console.
+
+## Build and run
+
+On Debian/Ubuntu x86-64, install `gcc binutils make nasm qemu-system-x86`.
+This is a freestanding ELF32 build; it does not link a host C library.
+On non-x86 hosts use an i386-capable GCC/binutils cross toolchain
+(e.g. `make CC=i686-elf-gcc LD=i686-elf-ld`) or an x86-64 Linux VM.
+
+    make -j
+    make qemu
+
+The build writes `build/hx_kernel` and QEMU loads it directly as a Multiboot
+kernel. No root access or disk-image writes are needed. The checked-in floppy
+image is historical and is not used by these targets. Use `make qemu-nox` for
+a curses terminal that can show the VGA display (QEMU curses support required).
+
+For source-level debugging run `make debug` in one terminal and
+`gdb -x scripts/gdbinit` in another. GDB stops at `kern_entry`.
+
+Original reference: http://wiki.0xffffff.org
