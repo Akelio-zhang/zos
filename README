@@ -50,3 +50,10 @@ VGA console headlessly and expect the kernel to end halted.
 The frame allocator uses the Multiboot memory map, tracks only the first
 64 MiB, and excludes low memory, the loaded kernel, and boot/ELF metadata.
 A boot check allocates two distinct frames and verifies zeroed frame reuse.
+
+## Virtual memory
+
+The kernel identity-maps the first 64 MiB as supervisor-only (except the
+null page). A single 4 MiB window starting at `0x40000000` is reserved
+for user mappings. The boot check verifies aliasing, rejects reads that
+cross an unmapped page, and tears the user page table down again.

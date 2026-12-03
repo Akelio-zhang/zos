@@ -5,6 +5,7 @@
 #include "idt.h"
 #include "irq.h"
 #include "pmm.h"
+#include "vmm.h"
 
 static void check_pmm(void)
 {
@@ -18,6 +19,20 @@ static void check_pmm(void)
     pmm_free(b);
     pmm_free(c);
     printk("PMM: allocate, free, reuse\n");
+}
+
+static void check_vmm(void)
+{
+    uint32_t phys = vmm_map_user(USER_BASE, 0);
+
+    assert(phys && vmm_user_readable(USER_BASE, PAGE_SIZE), "User mapping failed");
+    *(uint8_t *)phys = 0xB6;
+    assert(*(volatile uint8_t *)USER_BASE == 0xB6, "Page translation failed");
+    assert(!vmm_user_readable(USER_BASE, PAGE_SIZE + 1) &&
+           !vmm_user_readable(0xB8000, 1), "Unmapped or kernel pointer accepted");
+    vmm_clear_user();
+    assert(!vmm_user_readable(USER_BASE, 1), "User mapping survived teardown");
+    printk("VMM: paging and user mappings\n");
 }
 
 int kern_entry(void)
@@ -43,6 +58,8 @@ int kern_entry(void)
     printk("PIT: %u ticks\n", pit_ticks());
     pmm_init(glb_mboot_ptr);
     check_pmm();
+    vmm_init();
+    check_vmm();
     printk("ZOS ready\n");
 
     return 0;
