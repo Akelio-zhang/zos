@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 EXPECTED = {
-    "normal": ["Hello, OS kernel!", "PIT: ", "PMM: ", "VMM: ", "ZOS ready"],
+    "normal": ["Hello, OS kernel!", "PIT: ", "PMM: ", "VMM: ", "Heap: ", "ZOS ready"],
     "exceptions": [
         "Hello, OS kernel!",
         "CPU exception 3: error=0x0",

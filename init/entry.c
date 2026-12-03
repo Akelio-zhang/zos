@@ -6,6 +6,7 @@
 #include "irq.h"
 #include "pmm.h"
 #include "vmm.h"
+#include "heap.h"
 
 static void check_pmm(void)
 {
@@ -35,6 +36,20 @@ static void check_vmm(void)
     printk("VMM: paging and user mappings\n");
 }
 
+static void check_heap(void)
+{
+    void *a = kmalloc(30), *b = kmalloc(35), *whole;
+
+    assert(a && b && a != b, "Heap split failed");
+    assert(!(((uint32_t)a | (uint32_t)b) & 15), "Unaligned heap blocks");
+    kfree(a);
+    kfree(b);
+    whole = kmalloc(4000);
+    assert(whole == a, "Heap coalescing failed");
+    kfree(whole);
+    printk("Heap: split and coalesce\n");
+}
+
 int kern_entry(void)
 {
     gdt_init();
@@ -60,6 +75,8 @@ int kern_entry(void)
     check_pmm();
     vmm_init();
     check_vmm();
+    heap_init();
+    check_heap();
     printk("ZOS ready\n");
 
     return 0;
