@@ -14,15 +14,18 @@
 
 static void check_pmm(void)
 {
+    uint32_t before = pmm_free_pages();
     uint32_t a = pmm_alloc(), b = pmm_alloc(), c;
 
     assert(a && b && a != b, "Physical allocator did not return distinct pages");
+    assert(pmm_free_pages() == before - 2, "Physical frame accounting failed");
     *(uint8_t *)a = 0xA5;
     pmm_free(a);
     c = pmm_alloc();
     assert(c == a && *(uint8_t *)c == 0, "Physical frame reuse failed");
     pmm_free(b);
     pmm_free(c);
+    assert(pmm_free_pages() == before, "Physical frame count did not recover");
     printk("PMM: allocate, free, reuse\n");
 }
 
