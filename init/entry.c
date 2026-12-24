@@ -31,14 +31,20 @@ static void check_pmm(void)
 
 static void check_vmm(void)
 {
-    uint32_t phys = vmm_map_user(USER_BASE, 0);
+    struct address_space space = {0};
+    uint32_t phys;
+
+    assert(address_space_create(&space) == 0, "Cannot create address space");
+    phys = address_space_map_user(&space, USER_BASE, 0);
+    address_space_activate(&space);
 
     assert(phys && vmm_user_readable(USER_BASE, PAGE_SIZE), "User mapping failed");
     *(uint8_t *)phys = 0xB6;
     assert(*(volatile uint8_t *)USER_BASE == 0xB6, "Page translation failed");
     assert(!vmm_user_readable(USER_BASE, PAGE_SIZE + 1) &&
            !vmm_user_readable(0xB8000, 1), "Unmapped or kernel pointer accepted");
-    vmm_clear_user();
+    address_space_activate(NULL);
+    address_space_destroy(&space);
     assert(!vmm_user_readable(USER_BASE, 1), "User mapping survived teardown");
     printk("VMM: paging and user mappings\n");
 }
@@ -96,14 +102,21 @@ extern const uint8_t user_fault_probe[], user_fault_probe_end[];
 
 static int run_probe(const uint8_t *code, uint32_t bytes)
 {
-    uint32_t page = vmm_map_user(USER_BASE, 0);
+    struct address_space space = {0};
+    uint32_t page;
     int status;
 
+    assert(address_space_create(&space) == 0, "Cannot create probe address space");
+    page = address_space_map_user(&space, USER_BASE, 0);
+
     assert(page && bytes <= PAGE_SIZE, "Cannot map user probe");
-    assert(vmm_map_user(USER_LIMIT - PAGE_SIZE, 1), "Cannot map user stack");
+    assert(address_space_map_user(&space, USER_LIMIT - PAGE_SIZE, 1),
+           "Cannot map user stack");
     memcpy((uint8_t *)page, code, bytes);
+    address_space_activate(&space);
     status = user_enter(USER_BASE, USER_LIMIT);
-    vmm_clear_user();
+    address_space_activate(NULL);
+    address_space_destroy(&space);
     return status;
 }
 
