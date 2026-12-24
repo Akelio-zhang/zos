@@ -32,7 +32,8 @@ static int valid_header(const struct elf_header *h, uint32_t size)
            h->phoff <= size && h->phnum <= (size - h->phoff) / h->phentsize;
 }
 
-static int load_segment(const struct program_header *p, const uint8_t *image,
+static int load_segment(struct address_space *space,
+                        const struct program_header *p, const uint8_t *image,
                         uint32_t size)
 {
     uint32_t offset;
@@ -45,7 +46,7 @@ static int load_segment(const struct program_header *p, const uint8_t *image,
 
     for (offset = 0; offset < p->memsz; offset += PAGE_SIZE) {
         uint32_t copy = offset < p->filesz ? p->filesz - offset : 0;
-        uint32_t phys = vmm_map_user(p->va + offset, p->flags & PF_W);
+        uint32_t phys = address_space_map_user(space, p->va + offset, p->flags & PF_W);
 
         if (!phys)
             return -1;
@@ -57,14 +58,15 @@ static int load_segment(const struct program_header *p, const uint8_t *image,
     return 0;
 }
 
-static uint32_t build_stack(int argc, const char *const argv[])
+static uint32_t build_stack(struct address_space *space, int argc,
+                            const char *const argv[])
 {
     uint32_t phys, sp = PAGE_SIZE, args[MAX_ARGS], *words;
     int i;
 
     if (argc < 1 || argc > MAX_ARGS)
         return 0;
-    phys = vmm_map_user(STACK_BASE, 1);
+    phys = address_space_map_user(space, STACK_BASE, 1);
     if (!phys)
         return 0;
     for (i = argc - 1; i >= 0; i--) {
@@ -89,10 +91,11 @@ static uint32_t build_stack(int argc, const char *const argv[])
 int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const argv[])
 {
     const struct elf_header *header = (const struct elf_header *)image;
+    struct address_space space = {0};
     uint32_t i, sp;
     int executable_entry = 0, status = -1;
 
-    if (!valid_header(header, size))
+    if (!valid_header(header, size) || address_space_create(&space) < 0)
         return -1;
     for (i = 0; i < header->phnum; i++) {
         const struct program_header *p = (const struct program_header *)
@@ -101,7 +104,7 @@ int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const arg
             continue;
         if (!p->memsz && !p->filesz)
             continue;
-        if (load_segment(p, image, size) < 0)
+        if (load_segment(&space, p, image, size) < 0)
             goto done;
         if ((p->flags & PF_X) && header->entry >= p->va &&
             header->entry - p->va < p->filesz)
@@ -109,10 +112,13 @@ int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const arg
     }
     if (!executable_entry)
         goto done;
-    sp = build_stack(argc, argv);
-    if (sp)
+    sp = build_stack(&space, argc, argv);
+    if (sp) {
+        address_space_activate(&space);
         status = user_enter(header->entry, sp);
+        address_space_activate(NULL);
+    }
 done:
-    vmm_clear_user();
+    address_space_destroy(&space);
     return status;
 }

@@ -1,6 +1,7 @@
 bits 32
 section .rodata
 global user_probe, user_probe_end, user_fault_probe, user_fault_probe_end
+global user_isolation_probe, user_isolation_probe_end
 
 user_probe:
     ; Ring 0 must reject an unmapped/kernel pointer instead of reading it.
@@ -38,3 +39,13 @@ user_fault_probe:
     mov eax, [0xb8000]       ; Present, supervisor-only VGA page.
     ud2
 user_fault_probe_end:
+
+; Both test address spaces map this code at USER_BASE and private data
+; at USER_BASE + PAGE_SIZE. Return the old value and modify only our page.
+user_isolation_probe:
+    mov ebx, [0x40001000]
+    inc dword [0x40001000]
+    mov eax, 2              ; SYS_EXIT
+    int 0x80
+    ud2
+user_isolation_probe_end:

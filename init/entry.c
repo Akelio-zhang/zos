@@ -14,28 +14,37 @@
 
 static void check_pmm(void)
 {
+    uint32_t before = pmm_free_pages();
     uint32_t a = pmm_alloc(), b = pmm_alloc(), c;
 
     assert(a && b && a != b, "Physical allocator did not return distinct pages");
+    assert(pmm_free_pages() == before - 2, "Physical frame accounting failed");
     *(uint8_t *)a = 0xA5;
     pmm_free(a);
     c = pmm_alloc();
     assert(c == a && *(uint8_t *)c == 0, "Physical frame reuse failed");
     pmm_free(b);
     pmm_free(c);
+    assert(pmm_free_pages() == before, "Physical frame count did not recover");
     printk("PMM: allocate, free, reuse\n");
 }
 
 static void check_vmm(void)
 {
-    uint32_t phys = vmm_map_user(USER_BASE, 0);
+    struct address_space space = {0};
+    uint32_t phys;
+
+    assert(address_space_create(&space) == 0, "Cannot create address space");
+    phys = address_space_map_user(&space, USER_BASE, 0);
+    address_space_activate(&space);
 
     assert(phys && vmm_user_readable(USER_BASE, PAGE_SIZE), "User mapping failed");
     *(uint8_t *)phys = 0xB6;
     assert(*(volatile uint8_t *)USER_BASE == 0xB6, "Page translation failed");
     assert(!vmm_user_readable(USER_BASE, PAGE_SIZE + 1) &&
            !vmm_user_readable(0xB8000, 1), "Unmapped or kernel pointer accepted");
-    vmm_clear_user();
+    address_space_activate(NULL);
+    address_space_destroy(&space);
     assert(!vmm_user_readable(USER_BASE, 1), "User mapping survived teardown");
     printk("VMM: paging and user mappings\n");
 }
@@ -90,17 +99,26 @@ static void check_threads(void)
 
 extern const uint8_t user_probe[], user_probe_end[];
 extern const uint8_t user_fault_probe[], user_fault_probe_end[];
+extern const uint8_t user_isolation_probe[], user_isolation_probe_end[];
 
 static int run_probe(const uint8_t *code, uint32_t bytes)
 {
-    uint32_t page = vmm_map_user(USER_BASE, 0);
+    struct address_space space = {0};
+    uint32_t before = pmm_free_pages(), page;
     int status;
 
+    assert(address_space_create(&space) == 0, "Cannot create probe address space");
+    page = address_space_map_user(&space, USER_BASE, 0);
+
     assert(page && bytes <= PAGE_SIZE, "Cannot map user probe");
-    assert(vmm_map_user(USER_LIMIT - PAGE_SIZE, 1), "Cannot map user stack");
+    assert(address_space_map_user(&space, USER_LIMIT - PAGE_SIZE, 1),
+           "Cannot map user stack");
     memcpy((uint8_t *)page, code, bytes);
+    address_space_activate(&space);
     status = user_enter(USER_BASE, USER_LIMIT);
-    vmm_clear_user();
+    address_space_activate(NULL);
+    address_space_destroy(&space);
+    assert(pmm_free_pages() == before, "User probe leaked frames");
     return status;
 }
 
@@ -113,21 +131,108 @@ static void check_user(void)
     printk("Ring 3: fault isolated\n");
 }
 
+/* Build two identical user virtual layouts while neither is active. */
+static uint32_t isolation_image(struct address_space *space, uint32_t value)
+{
+    uint32_t code, data, bytes = user_isolation_probe_end - user_isolation_probe;
+
+    assert(address_space_create(space) == 0, "Cannot create isolation space");
+    code = address_space_map_user(space, USER_BASE, 0);
+    data = address_space_map_user(space, USER_BASE + PAGE_SIZE, 1);
+    assert(code && data && bytes <= PAGE_SIZE, "Cannot map isolation image");
+    assert(address_space_map_user(space, USER_LIMIT - PAGE_SIZE, 1),
+           "Cannot map isolation stack");
+    memcpy((uint8_t *)code, user_isolation_probe, bytes);
+    *(uint32_t *)data = value;
+    return data;
+}
+
+static void check_address_spaces(void)
+{
+    struct address_space a = {0}, b = {0};
+    uint32_t before = pmm_free_pages(), kernel_cr3, cr3, i, pa, pb;
+    uint32_t *kernel_directory;
+
+    asm volatile ("mov %%cr3, %0" : "=r" (kernel_cr3));
+    kernel_directory = (uint32_t *)kernel_cr3;
+    pa = isolation_image(&a, 0x11);
+    pb = isolation_image(&b, 0x22);
+    assert(a.directory != b.directory && pa != pb, "User frames are shared");
+    /* The accessed bit can change, but the kernel table addresses must match. */
+    for (i = 0; i < PHYS_LIMIT / (PAGE_SIZE * 1024U); i++)
+        assert((a.directory[i] & ~0xFFFU) == (kernel_directory[i] & ~0xFFFU) &&
+               (b.directory[i] & ~0xFFFU) == (kernel_directory[i] & ~0xFFFU) &&
+               !(a.directory[i] & 4) && !(b.directory[i] & 4),
+               "Kernel page tables are not shared supervisor mappings");
+    assert(address_space_map_user(&b, USER_BASE + 2 * PAGE_SIZE, 1),
+           "Cannot map B-only page");
+    assert(pmm_free_pages() == before - 11, "Wrong private frame count");
+    assert(!address_space_map_user(&a, USER_BASE, 1) &&
+           !address_space_map_user(&a, USER_LIMIT, 1) &&
+           !address_space_map_user(&a, USER_BASE + 1, 1) &&
+           pmm_free_pages() == before - 11, "Invalid map allocated frames");
+    assert(!vmm_user_readable(USER_BASE, 1), "Kernel has user mappings");
+
+    address_space_activate(&a);
+    asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+    assert(cr3 == (uint32_t)a.directory &&
+           !vmm_user_readable(USER_BASE + 2 * PAGE_SIZE, 1),
+           "Wrong active address space A");
+    assert(user_enter(USER_BASE, USER_LIMIT) == 0x11, "Wrong Ring 3 data in A");
+    assert(*(volatile uint32_t *)(USER_BASE + PAGE_SIZE) == 0x12,
+           "Ring 3 write in A failed");
+
+    address_space_activate(&b);
+    asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+    assert(cr3 == (uint32_t)b.directory &&
+           vmm_user_readable(USER_BASE + 2 * PAGE_SIZE, 1),
+           "Wrong active address space B");
+    assert(user_enter(USER_BASE, USER_LIMIT) == 0x22, "Wrong Ring 3 data in B");
+
+    address_space_activate(&a);
+    assert(user_enter(USER_BASE, USER_LIMIT) == 0x12 &&
+           *(volatile uint32_t *)pb == 0x23,
+           "Address spaces did not retain independent data");
+    /* Reclaim an inactive space without disturbing the active one. */
+    address_space_destroy(&b);
+    assert(!b.directory && pmm_free_pages() == before - 5 &&
+           *(volatile uint32_t *)(USER_BASE + PAGE_SIZE) == 0x13,
+           "Destroying B disturbed A or leaked frames");
+    printk("Address spaces: Ring 3 data isolated\n");
+
+    address_space_activate(NULL);
+    asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+    assert(cr3 == kernel_cr3 && !vmm_user_readable(USER_BASE, 1),
+           "Did not restore kernel address space");
+    address_space_destroy(&a);
+    assert(!a.directory && pmm_free_pages() == before,
+           "Address space frames leaked");
+    assert(address_space_create(&a) == 0, "Cannot recreate address space");
+    pa = address_space_map_user(&a, USER_BASE + PAGE_SIZE, 1);
+    assert(pa && *(uint32_t *)pa == 0, "Recycled user frame not zeroed");
+    address_space_destroy(&a);
+    assert(pmm_free_pages() == before, "Recreated address space leaked");
+    printk("Address spaces: frames reclaimed\n");
+}
+
 extern const uint8_t echo_elf_start[], echo_elf_end[];
 
 static void run_echo(void)
 {
     const char *const first[] = {"echo", "hello", "ZOS"};
     const char *const second[] = {"echo", "again"};
-    uint32_t size = echo_elf_end - echo_elf_start;
+    uint32_t size = echo_elf_end - echo_elf_start, before = pmm_free_pages();
     int status;
 
+    /* Invalid argc fails after mapping ELF segments, before entering Ring 3. */
+    assert(elf_run(echo_elf_start, size, 0, first) == -1 &&
+           pmm_free_pages() == before, "Failed ELF load leaked frames");
     status = elf_run(echo_elf_start, size, 3, first);
-    assert(status == 0, "First echo failed");
+    assert(status == 0 && pmm_free_pages() == before, "First echo failed or leaked");
     printk("echo: exit %d\n", status);
 
     status = elf_run(echo_elf_start, size, 2, second);
-    assert(status == 0, "Second echo failed");
+    assert(status == 0 && pmm_free_pages() == before, "Second echo failed or leaked");
     printk("echo: exit %d\n", status);
 }
 
@@ -159,6 +264,7 @@ int kern_entry(void)
     heap_init();
     check_heap();
     check_threads();
+    check_address_spaces();
     check_user();
     run_echo();
     printk("ZOS ready\n");

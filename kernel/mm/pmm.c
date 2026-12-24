@@ -98,3 +98,12 @@ void pmm_free(uint32_t phys)
            "Invalid physical page free");
     mark(busy, page, 0);
 }
+
+uint32_t pmm_free_pages(void)
+{
+    uint32_t page, count = 0;
+    for (page = 0; page < PAGES; page++)
+        if (has(available, page) && !has(busy, page))
+            count++;
+    return count;
+}

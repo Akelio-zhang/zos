@@ -49,14 +49,15 @@ VGA console headlessly and expect the kernel to end halted.
 
 The frame allocator uses the Multiboot memory map, tracks only the first
 64 MiB, and excludes low memory, the loaded kernel, and boot/ELF metadata.
-A boot check allocates two distinct frames and verifies zeroed frame reuse.
+A boot check allocates two distinct frames, verifies zeroed frame reuse,
+and checks that the number of free frames returns to its initial value.
 
 ## Virtual memory
 
 The kernel identity-maps the first 64 MiB as supervisor-only (except the
-null page). A single 4 MiB window starting at `0x40000000` is reserved
-for user mappings. The boot check verifies aliasing, rejects reads that
-cross an unmapped page, and tears the user page table down again.
+null page). Each address space has an independent 4 MiB user window
+starting at `0x40000000`. The boot check verifies aliasing and rejects
+reads that cross an unmapped page or point into the kernel.
 
 The kernel heap is a deliberately bounded first-fit arena backed by one
 frame. A boot check verifies alignment, splitting, and coalescing.
@@ -64,8 +65,8 @@ frame. A boot check verifies alignment, splitting, and coalescing.
 ## Kernel threads
 
 PIT ticks drive a round-robin scheduler after the PIC has acknowledged the
-interrupt. Each thread gets a separate 4 KiB stack; all share the kernel
-address space. The first test thread busy-waits without yielding until
+interrupt. Each thread gets a separate 4 KiB stack; kernel threads still share the
+kernel address space. The first test thread busy-waits without yielding until
 the second advances its state. The first then resumes, both return, and
 the boot thread reaps them. This is single-CPU and uses no FPU/SIMD state.
 
@@ -73,8 +74,8 @@ the boot thread reaps them. This is single-CPU and uses no FPU/SIMD state.
 
 Ring-3 segments and a TSS provide a separate kernel stack on privilege
 transitions. The DPL-3 interrupt gate at `int 0x80` accepts `write` and
-`exit`. A kernel-side launcher runs one foreground task at a time in the
-user window. Tests verify a valid write, rejection of a kernel pointer,
+`exit`. A kernel-side launcher runs one foreground task at a time in its own
+address space. Tests verify a valid write, rejection of a kernel pointer,
 normal exit, and a user page fault that returns control to the kernel.
 
 ## Milestone: a user-space echo
@@ -88,3 +89,44 @@ joins its arguments, writes the result through the syscall gate, and exits.
 ELF again with different arguments to verify that the first run left no
 stale user mappings. There is no shell, filesystem, or concurrent user-task
 scheduler in this milestone.
+
+## M5: Address Space Isolation
+
+An `address_space` is a caller-owned, initially zeroed handle to a private
+page directory. Create it with `address_space_create`; copy only the
+kernel PDEs (the pointed-to supervisor-only kernel tables are shared and
+permanent). The user PDE starts empty. `address_space_map_user` allocates
+zeroed physical frames and a private user page table on demand; a failed
+mapping does not consume a frame. Fill code and data using the supervisor
+identity alias even while the new space is inactive.
+
+On this single CPU, the launcher switches with interrupts disabled using
+`address_space_activate`, which writes the directory's physical address
+to CR3 and flushes the non-global TLB entries. Kernel code, stacks and
+physical aliases remain mapped at the same addresses. System calls validate
+pointers against the active directory. After Ring-3 exit or fault,
+`address_space_activate(NULL)` restores the kernel-only directory before
+`address_space_destroy` frees the private data/code/stack pages, user page
+table and directory. Shared kernel tables are never freed. The ELF loader
+also destroys partially built spaces on load failure.
+
+The M5 smoke test builds two spaces at the same virtual addresses, each
+with its own code, data and stack. It verifies actual CR3 values, common
+kernel table addresses, and distinct physical data frames. The same Ring-3
+program reads and increments its data in A, B, then A; return values are
+0x11, 0x22, 0x12. B has one extra page, which is not readable in A.
+Destroying inactive B leaves A intact and returns six frames; switching
+to the kernel directory and destroying A returns the remaining five.
+Recreating a space verifies zeroed data and no frame leak. The existing
+Ring-3 fault and two ELF echo runs also check that the free-frame count
+recovers, including a failed ELF launch after segment loading.
+
+Run the full suite with:
+
+    make -j2 CFLAGS=-Werror check
+
+Expected VGA checkpoints include `Address spaces: Ring 3 data isolated`
+and `Address spaces: frames reclaimed`, followed by the existing
+syscall, page fault, ELF echo and exception checks. Address-space
+activation is explicit and foreground-only: there is no process
+scheduler, fork, copy-on-write, or per-thread CR3 switching in M5.
