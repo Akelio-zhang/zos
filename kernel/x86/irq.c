@@ -44,7 +44,7 @@ uint32_t pit_ticks(void)
     return ticks;
 }
 
-void irq_dispatch(unsigned int irq)
+void irq_dispatch(unsigned int irq, int from_user)
 {
     if (irq == 7 || irq == 15) {
         const uint16_t port = irq == 7 ? PIC1 : PIC2;
@@ -63,5 +63,5 @@ void irq_dispatch(unsigned int irq)
     outb(PIC1, PIC_EOI);
     /* Acknowledge before switching stacks: this IRQ frame may return later. */
     if (irq == 0)
-        threads_on_tick();
+        threads_on_tick(from_user);
 }

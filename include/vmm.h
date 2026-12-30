@@ -19,6 +19,7 @@ void vmm_init(void);
  * Creation returns 0 on success, -1 on allocation failure.
  * NULL selects the permanent kernel-only address space. */
 int address_space_create(struct address_space *space);
+struct address_space *address_space_current(void);
 void address_space_activate(struct address_space *space);
 uint32_t address_space_map_user(struct address_space *space, uint32_t va,
                                 int writable);

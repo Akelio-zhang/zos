@@ -81,7 +81,7 @@ static void syscall_dispatch(struct trap_frame *frame)
 void trap_dispatch(struct trap_frame *frame)
 {
     if (frame->vector >= IRQ_BASE && frame->vector < IRQ_BASE + 16) {
-        irq_dispatch(frame->vector - IRQ_BASE);
+        irq_dispatch(frame->vector - IRQ_BASE, (frame->cs & 3) == 3);
         return;
     }
 
