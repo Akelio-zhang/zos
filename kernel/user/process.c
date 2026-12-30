@@ -1,0 +1,51 @@
+#include "process.h"
+#include "elf_user.h"
+#include "thread.h"
+#include "irq.h"
+#include "debug.h"
+
+int process_spawn(struct process *p, const uint8_t *image, uint32_t size,
+                  int argc, const char *const argv[])
+{
+    struct elf_entry entry;
+
+    if (p->main_thread || p->space.directory)
+        return -1;
+    if (elf_load(&p->space, &entry, image, size, argc, argv) < 0)
+        return -1;
+    p->main_thread = thread_create_user(&p->space, entry.pc, entry.sp);
+    if (!p->main_thread) {
+        address_space_destroy(&p->space);
+        return -1;
+    }
+    return 0;
+}
+
+int process_finished(const struct process *p)
+{
+    return p->main_thread && thread_finished(p->main_thread);
+}
+
+int process_reap(struct process *p)
+{
+    int status;
+
+    assert(process_finished(p), "Reaping an unfinished process");
+    status = thread_status(p->main_thread);
+    thread_reap(p->main_thread);
+    p->main_thread = NULL;
+    address_space_destroy(&p->space);
+    return status;
+}
+
+/* Synchronous boot launches use the same scheduler and teardown path. */
+int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const argv[])
+{
+    struct process p = {0};
+
+    if (process_spawn(&p, image, size, argc, argv) < 0)
+        return -1;
+    while (!process_finished(&p))
+        asm volatile ("sti; hlt; cli" : : : "memory");
+    return process_reap(&p);
+}

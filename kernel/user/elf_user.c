@@ -1,6 +1,5 @@
 #include "elf_user.h"
 #include "string.h"
-#include "user.h"
 #include "vmm.h"
 
 #define PT_LOAD 1U
@@ -124,19 +123,4 @@ int elf_load(struct address_space *space, struct elf_entry *entry,
 fail:
     address_space_destroy(space);
     return -1;
-}
-
-int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const argv[])
-{
-    struct address_space space = {0};
-    struct elf_entry entry;
-    int status;
-
-    if (elf_load(&space, &entry, image, size, argc, argv) < 0)
-        return -1;
-    address_space_activate(&space);
-    status = user_enter(entry.pc, entry.sp);
-    address_space_activate(NULL);
-    address_space_destroy(&space);
-    return status;
 }
