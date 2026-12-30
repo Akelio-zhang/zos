@@ -154,3 +154,35 @@ now reports a second user page fault followed by:
 
 This is a single-CPU experiment with one thread per private user space.
 There is no PID namespace, fork, wait, COW or concurrent ELF loader.
+
+## M6.2 / M6.3: Concurrent ELF execution and process ownership
+
+The build embeds three trusted ELF32/i386 programs: echo, counter and
+fault. They share user/start.s, which calls user_main(argc, argv) and
+passes its return value to SYS_EXIT. elf_load builds an inactive address
+space and returns the entry PC and initial stack pointer. It rolls back
+partial images without changing CR3.
+
+Boot calls process_spawn with IRQs off and a zeroed, stable process
+handle. Each process owns one private address space and one scheduled
+thread. The thread borrows the space and retains its status until reap.
+A failed thread allocation releases the loaded image. After enabling
+interrupts, boot can observe process_finished. With IRQs off it calls
+process_reap once to collect the status, free the thread and destroy
+the inactive space. The handle can then be reused. elf_run remains
+synchronous but now waits for the same scheduled process path.
+
+Run make -j2 CFLAGS=-Werror check. The boot test exhausts the kernel
+heap to exercise rollback, then schedules two counters alongside an
+echo and a deliberate fault. Each counter has a private test mailbox
+at 0x40300000 mapped before its first time slice. Boot observes progress
+through the physical aliases and stops the counters independently.
+This avoids timing a fixed number of user instructions. Each counter
+must be preempted at least twice. B must advance after A is reaped.
+Three rounds reuse the same handles and check free frames after each
+round, then verify the full heap is available. Look for:
+
+    ELF: concurrent execution, rollback and reap verified
+
+This still uses single-CPU boot-owned processes. No user-visible PID,
+parent/child relationships, fork, exec or wait system calls are added.

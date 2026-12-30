@@ -14,7 +14,8 @@ EXPECTED = {
                "Ring 3: fault isolated", "CPU exception 14: error=0x5",
                "User tasks: preempted, resumed, fault isolated, frames reclaimed",
                "hello ZOS", "echo: exit 0",
-               "again", "echo: exit 0", "ZOS ready"],
+               "again", "echo: exit 0", "CPU exception 14: error=0x5",
+               "ELF: concurrent execution, rollback and reap verified", "ZOS ready"],
     "exceptions": [
         "Hello, OS kernel!",
         "CPU exception 3: error=0x0",
@@ -87,6 +88,11 @@ def check(qemu, kernel, mode):
                                     return line == expected
                                 return line.startswith(expected)
 
+                            # Concurrent echo and fault may finish in either order.
+                            if (mode == "normal" and
+                                    "concurrent ELF" not in screen.splitlines()):
+                                time.sleep(0.05)
+                                continue
                             if all(any(matches(line, s) for line in lines)
                                    for s in EXPECTED[mode]):
                                 forbidden = "System panic:" if mode == "normal" else "ZOS ready"

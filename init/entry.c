@@ -11,6 +11,8 @@
 #include "string.h"
 #include "user.h"
 #include "elf_user.h"
+#include "process.h"
+#include "counter_probe.h"
 
 static void check_pmm(void)
 {
@@ -293,6 +295,84 @@ static void run_echo(void)
     printk("echo: exit %d\n", status);
 }
 
+extern const uint8_t counter_elf_start[], counter_elf_end[];
+extern const uint8_t fault_elf_start[], fault_elf_end[];
+
+static volatile struct counter_probe *start_counter(struct process *p, const char *tag)
+{
+    const char *const args[] = {"counter", tag};
+    uint32_t size = counter_elf_end - counter_elf_start;
+    uint32_t page;
+
+    assert(process_spawn(p, counter_elf_start, size, 2, args) == 0,
+           "Cannot spawn counter");
+    /* IRQs are still off: the new thread cannot run before this mapping. */
+    page = address_space_map_user(&p->space, COUNTER_VA, 1);
+    assert(page, "Cannot map counter mailbox");
+    return (void *)page;
+}
+
+static void check_processes(void)
+{
+    struct process a = {0}, b = {0}, echo = {0}, fault = {0};
+    const char *const args[] = {"echo", "concurrent", "ELF"};
+    const char *const bad[] = {"fault"};
+    volatile struct counter_probe *pa, *pb;
+    uint32_t before = pmm_free_pages(), size = echo_elf_end - echo_elf_start;
+    uint32_t round, ca, cb;
+    void *block;
+
+    /* Exhaust the one-page heap. ELF frames still come from the PMM,
+     * so this fails at thread allocation after a successful load. */
+    block = kmalloc(PAGE_SIZE - 16);
+    assert(block, "Kernel heap not fully reclaimed");
+    assert(process_spawn(&echo, echo_elf_start, size, 3, args) == -1 &&
+           !echo.main_thread && !echo.space.directory &&
+           pmm_free_pages() == before, "Thread allocation rollback failed");
+    kfree(block);
+
+    for (round = 0; round < 3; round++) {
+        pa = start_counter(&a, "A");
+        pb = start_counter(&b, "B");
+        assert(pa != pb, "Shared counter mailboxes");
+        if (!round) {
+            assert(process_spawn(&echo, echo_elf_start, size, 3, args) == 0,
+                   "Cannot spawn echo");
+            assert(process_spawn(&fault, fault_elf_start,
+                   fault_elf_end - fault_elf_start, 1, bad) == 0, "Cannot spawn fault");
+            while (!process_finished(&echo) || !process_finished(&fault))
+                asm volatile ("sti; hlt; cli" : : : "memory");
+            assert(process_reap(&echo) == 0 && process_reap(&fault) == 142,
+                   "Unexpected ELF exit or fault status");
+        }
+        /* Capture progress after the short-lived peers have been reaped. */
+        ca = pa->progress;
+        cb = pb->progress;
+        while (thread_user_preemptions(a.main_thread) < 2 ||
+               thread_user_preemptions(b.main_thread) < 2 ||
+               pa->progress == ca || pb->progress == cb) {
+            assert(!process_finished(&a) && !process_finished(&b), "Early counter exit");
+            asm volatile ("sti; hlt; cli" : : : "memory");
+        }
+        pa->stop = 1;
+        while (!process_finished(&a))
+            asm volatile ("sti; hlt; cli" : : : "memory");
+        assert(process_reap(&a) == 'A' && !process_finished(&b), "Counter A failed");
+        cb = pb->progress;
+        while (pb->progress == cb)
+            asm volatile ("sti; hlt; cli" : : : "memory");
+        pb->stop = 1;
+        while (!process_finished(&b))
+            asm volatile ("sti; hlt; cli" : : : "memory");
+        assert(process_reap(&b) == 'B' && pmm_free_pages() == before,
+               "Counter B failed or process frames leaked");
+    }
+    block = kmalloc(PAGE_SIZE - 16);
+    assert(block, "Process teardown leaked kernel heap");
+    kfree(block);
+    printk("ELF: concurrent execution, rollback and reap verified\n");
+}
+
 int kern_entry(void)
 {
     gdt_init();
@@ -325,6 +405,7 @@ int kern_entry(void)
     check_user();
     check_user_preemption();
     run_echo();
+    check_processes();
     printk("ZOS ready\n");
 
     return 0;

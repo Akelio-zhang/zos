@@ -8,7 +8,7 @@ static int call(unsigned int nr, unsigned int a, unsigned int b, unsigned int c)
     return result;
 }
 
-void echo_main(int argc, char **argv)
+int user_main(int argc, char **argv)
 {
     char output[256];
     unsigned int used = 0;
@@ -30,5 +30,5 @@ void echo_main(int argc, char **argv)
     output[used++] = '\n';
     status = call(SYS_WRITE, STDOUT_FD, (unsigned int)output, used) != (int)used;
 exit:
-    call(SYS_EXIT, status, 0, 0);
+    return status;
 }

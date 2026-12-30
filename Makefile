@@ -6,7 +6,8 @@ NASM ?= nasm
 QEMU ?= qemu-system-i386
 BUILD := build
 KERNEL := $(BUILD)/hx_kernel
-USER_ELF := $(BUILD)/user/echo.elf
+USER_PROGRAMS := echo counter fault
+USER_ELFS := $(addprefix $(BUILD)/user/,$(addsuffix .elf,$(USER_PROGRAMS)))
 
 C_SOURCES := $(sort $(shell find drivers init kernel libs -name '*.c'))
 S_SOURCES := boot/boot.s $(sort $(shell find kernel -name '*.s'))
@@ -33,14 +34,14 @@ $(BUILD)/%.o: %.s Makefile
 	@mkdir -p $(@D)
 	$(NASM) -f elf32 -g -F dwarf $< -o $@
 
-$(BUILD)/kernel/user/echo_image.o: kernel/user/echo_image.s $(USER_ELF) Makefile
+$(BUILD)/kernel/user/images.o: kernel/user/images.s $(USER_ELFS) Makefile
 	@mkdir -p $(@D)
-	$(NASM) -f elf32 -g -F dwarf -DUSER_ELF_PATH='"$(USER_ELF)"' $< -o $@
+	$(NASM) -f elf32 -g -F dwarf -DUSER_DIR='"$(BUILD)/user/"' $< -o $@
 
-$(USER_ELF): $(BUILD)/user/start.o $(BUILD)/user/echo.o user/user.ld Makefile
+$(USER_ELFS): $(BUILD)/user/%.elf: $(BUILD)/user/start.o $(BUILD)/user/%.o user/user.ld Makefile
 	$(LD) -T user/user.ld -m elf_i386 -nostdlib $(filter %.o,$^) -o $@
 
--include $(C_OBJECTS:.o=.d) $(BUILD)/user/echo.d
+-include $(C_OBJECTS:.o=.d) $(USER_ELFS:.elf=.d)
 
 qemu: $(KERNEL)
 	$(QEMU) $(QEMU_FLAGS)
