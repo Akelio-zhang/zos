@@ -1,4 +1,7 @@
 #include "thread.h"
+#include "vmm.h"
+#include "gdt.h"
+#include "user.h"
 #include "types.h"
 #include "pmm.h"
 #include "heap.h"
@@ -8,6 +11,11 @@
 struct thread {
     uint32_t sp;
     uint32_t stack;
+    uint32_t esp0;
+    struct address_space *space;
+    uint32_t user_pc, user_sp;
+    volatile uint32_t preemptions;
+    int status;
     void (*fn)(void);
     volatile int exited;
     struct thread *next;
@@ -24,7 +32,7 @@ void threads_init(void)
     current = &boot;
 }
 
-struct thread *thread_create(void (*fn)(void))
+static struct thread *allocate_thread(void)
 {
     struct thread *t = kmalloc(sizeof(*t));
     uint32_t *sp;
@@ -32,13 +40,12 @@ struct thread *thread_create(void (*fn)(void))
 
     if (!t)
         return NULL;
+    *t = (struct thread){0};
     t->stack = pmm_alloc();
     if (!t->stack) {
         kfree(t);
         return NULL;
     }
-    t->fn = fn;
-    t->exited = 0;
 
     sp = (uint32_t *)(t->stack + PAGE_SIZE);
     *--sp = (uint32_t)thread_trampoline;
@@ -53,6 +60,45 @@ struct thread *thread_create(void (*fn)(void))
     t->next = &boot;
     tail->next = t;
     return t;
+}
+
+struct thread *thread_create(void (*fn)(void))
+{
+    struct thread *t;
+
+    if (!fn)
+        return NULL;
+    t = allocate_thread();
+    if (t)
+        t->fn = fn;
+    return t;
+}
+
+struct thread *thread_create_user(struct address_space *space,
+                                  uint32_t pc, uint32_t sp)
+{
+    struct thread *t;
+
+    if (!space || !space->directory)
+        return NULL;
+    t = allocate_thread();
+    if (t) {
+        t->space = space;
+        t->user_pc = pc;
+        t->user_sp = sp;
+    }
+    return t;
+}
+
+unsigned int thread_user_preemptions(const struct thread *t)
+{
+    return t->preemptions;
+}
+
+int thread_status(const struct thread *t)
+{
+    assert(t->exited, "Reading live thread status");
+    return t->status;
 }
 
 int thread_finished(const struct thread *t)
@@ -73,7 +119,7 @@ void thread_reap(struct thread *t)
     kfree(t);
 }
 
-static void schedule(void)
+static void schedule(int from_user)
 {
     struct thread *prev = current, *next = prev->next;
 
@@ -81,22 +127,44 @@ static void schedule(void)
         next = next->next;
     if (next == prev)
         return;
+    /* Save the live directory too: boot may be running a foreground ELF.
+     * IRQs stay off until the next trampoline or interrupt return. */
+    if (prev == &boot || prev->fn)
+        prev->space = address_space_current();
+    else
+        assert(prev->space == address_space_current(), "Wrong task address space");
+    prev->esp0 = gdt_get_esp0();
+    if (from_user) {
+        uint32_t cr3;
+        asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+        assert(cr3 == (uint32_t)prev->space->directory, "Wrong user CR3");
+        assert(!prev->stack || (prev->esp0 > prev->stack &&
+               prev->esp0 <= prev->stack + PAGE_SIZE), "Wrong user kernel stack");
+        ++prev->preemptions;
+    }
     current = next;
+    if (prev->space != next->space)
+        address_space_activate(next->space);
+    gdt_set_esp0(next->esp0);
     thread_switch(&prev->sp, next->sp);
 }
 
-void threads_on_tick(void)
+void threads_on_tick(int from_user)
 {
     if (current && pit_ticks() % 5 == 0)
-        schedule();
+        schedule(from_user);
 }
 
 void thread_run(void)
 {
-    irq_enable();
-    current->fn();
-    irq_disable();
+    if (current->fn) {
+        irq_enable();
+        current->fn();
+        irq_disable();
+    } else {
+        current->status = user_enter(current->user_pc, current->user_sp);
+    }
     current->exited = 1;
-    schedule();
+    schedule(0);
     panic("Exited thread ran again");
 }

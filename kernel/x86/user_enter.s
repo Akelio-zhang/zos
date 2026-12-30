@@ -2,14 +2,21 @@ bits 32
 section .text
 global user_enter, user_leave
 
+extern gdt_set_esp0, gdt_get_esp0
+
 user_enter:
-    mov eax, [esp + 4]
-    mov edx, [esp + 8]
     push ebp
     push ebx
     push esi
     push edi
-    mov [saved_kernel_sp], esp
+    ; Keep the caller above ESP0. Ring-3 traps grow down below it.
+    mov eax, esp
+    sub esp, 8
+    push eax
+    call gdt_set_esp0
+    add esp, 12
+    mov eax, [esp + 20]
+    mov edx, [esp + 24]
 
     ; IRET to a lower privilege pops EIP, CS, EFLAGS, ESP, SS.
     push dword 0x23           ; USER_DS
@@ -33,13 +40,13 @@ user_enter:
 
 user_leave:
     ; Called from the interrupt gate, with kernel segments and IRQs off.
-    mov eax, [esp + 4]
-    mov esp, [saved_kernel_sp]
+    mov ebx, [esp + 4]
+    sub esp, 12
+    call gdt_get_esp0
+    mov esp, eax
+    mov eax, ebx
     pop edi
     pop esi
     pop ebx
     pop ebp
     ret
-
-section .bss align=4
-saved_kernel_sp: resd 1

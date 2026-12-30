@@ -9,5 +9,7 @@
 #define TSS_SEL   (5U << 3)
 
 void gdt_init(void);
+void gdt_set_esp0(unsigned int sp);
+unsigned int gdt_get_esp0(void);
 
 #endif

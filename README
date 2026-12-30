@@ -130,3 +130,27 @@ and `Address spaces: frames reclaimed`, followed by the existing
 syscall, page fault, ELF echo and exception checks. Address-space
 activation is explicit and foreground-only: there is no process
 scheduler, fork, copy-on-write, or per-thread CR3 switching in M5.
+
+## M6.1: Two preemptible Ring 3 tasks
+
+Boot creates two user threads with thread_create_user while IRQs are off.
+Each borrows a populated address space until reaped. The five-tick round
+robin policy is unchanged. On first entry, user_enter sets TSS.esp0 just
+below the saved caller registers on the current kernel stack. A trap from
+Ring 3 builds its frame below that point. Switching threads preserves the
+suspended handler's ESP separately from ESP0, restores the next directory
+and ESP0, and resumes the handler through the existing interrupt return.
+Exit or fault unwinds to the saved caller. Boot reaps the inactive threads
+and destroys their spaces. The foreground ELF launcher remains synchronous.
+
+Run make -j2 CFLAGS=-Werror check. Two non-yielding probes use identical
+virtual addresses and distinct data tags. Boot checks at least two actual
+switches out of Ring 3 per task and counter progress across time slices.
+A deliberately reads supervisor VGA memory (#PF, status 142). B must
+advance again after A exits, then return its own tag. The normal boot
+now reports a second user page fault followed by:
+
+    User tasks: preempted, resumed, fault isolated, frames reclaimed
+
+This is a single-CPU experiment with one thread per private user space.
+There is no PID namespace, fork, wait, COW or concurrent ELF loader.

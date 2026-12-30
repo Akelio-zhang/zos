@@ -132,9 +132,10 @@ static void check_user(void)
 }
 
 /* Build two identical user virtual layouts while neither is active. */
-static uint32_t isolation_image(struct address_space *space, uint32_t value)
+static uint32_t probe_image(struct address_space *space, uint32_t value,
+                            const uint8_t *image, uint32_t bytes)
 {
-    uint32_t code, data, bytes = user_isolation_probe_end - user_isolation_probe;
+    uint32_t code, data;
 
     assert(address_space_create(space) == 0, "Cannot create isolation space");
     code = address_space_map_user(space, USER_BASE, 0);
@@ -142,7 +143,7 @@ static uint32_t isolation_image(struct address_space *space, uint32_t value)
     assert(code && data && bytes <= PAGE_SIZE, "Cannot map isolation image");
     assert(address_space_map_user(space, USER_LIMIT - PAGE_SIZE, 1),
            "Cannot map isolation stack");
-    memcpy((uint8_t *)code, user_isolation_probe, bytes);
+    memcpy((uint8_t *)code, image, bytes);
     *(uint32_t *)data = value;
     return data;
 }
@@ -155,8 +156,10 @@ static void check_address_spaces(void)
 
     asm volatile ("mov %%cr3, %0" : "=r" (kernel_cr3));
     kernel_directory = (uint32_t *)kernel_cr3;
-    pa = isolation_image(&a, 0x11);
-    pb = isolation_image(&b, 0x22);
+    pa = probe_image(&a, 0x11, user_isolation_probe,
+                     user_isolation_probe_end - user_isolation_probe);
+    pb = probe_image(&b, 0x22, user_isolation_probe,
+                     user_isolation_probe_end - user_isolation_probe);
     assert(a.directory != b.directory && pa != pb, "User frames are shared");
     /* The accessed bit can change, but the kernel table addresses must match. */
     for (i = 0; i < PHYS_LIMIT / (PAGE_SIZE * 1024U); i++)
@@ -217,6 +220,60 @@ static void check_address_spaces(void)
 
 extern const uint8_t echo_elf_start[], echo_elf_end[];
 
+extern const uint8_t user_spin[], user_spin_end[];
+
+struct spin_data {
+    uint32_t tag, count, command;
+};
+
+static void check_user_preemption(void)
+{
+    struct address_space a = {0}, b = {0};
+    struct thread *ta, *tb;
+    volatile struct spin_data *da, *db;
+    uint32_t before = pmm_free_pages(), bytes = user_spin_end - user_spin;
+    uint32_t ca, cb, kernel_cr3, cr3;
+
+    asm volatile ("mov %%cr3, %0" : "=r" (kernel_cr3));
+    da = (void *)probe_image(&a, 0x31, user_spin, bytes);
+    db = (void *)probe_image(&b, 0x42, user_spin, bytes);
+    assert(da != db && a.directory != b.directory, "Shared spin task memory");
+    ta = thread_create_user(&a, USER_BASE, USER_LIMIT);
+    tb = thread_create_user(&b, USER_BASE, USER_LIMIT);
+    assert(ta && tb, "Cannot create user threads");
+
+    /* Boot samples the private physical aliases between time slices. */
+    irq_enable();
+    while (thread_user_preemptions(ta) < 1 || thread_user_preemptions(tb) < 1)
+        asm volatile ("hlt");
+    ca = da->count;
+    cb = db->count;
+    while (thread_user_preemptions(ta) < 2 || thread_user_preemptions(tb) < 2 ||
+           da->count == ca || db->count == cb)
+        asm volatile ("hlt");
+    da->command = 1;
+    while (!thread_finished(ta))
+        asm volatile ("hlt");
+    assert(thread_status(ta) == 142 && !thread_finished(tb), "Fault escaped A");
+    cb = db->count;
+    while (db->count == cb)
+        asm volatile ("hlt");
+    db->command = 2;
+    while (!thread_finished(tb))
+        asm volatile ("hlt");
+    irq_disable();
+
+    asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+    assert(cr3 == kernel_cr3 && thread_status(tb) == 0x42 &&
+           da->tag == 0x31 && db->tag == 0x42, "User context corrupted");
+    thread_reap(ta);
+    thread_reap(tb);
+    address_space_destroy(&a);
+    address_space_destroy(&b);
+    assert(pmm_free_pages() == before, "User task frames leaked");
+    printk("User tasks: preempted, resumed, fault isolated, frames reclaimed\n");
+}
+
 static void run_echo(void)
 {
     const char *const first[] = {"echo", "hello", "ZOS"};
@@ -266,6 +323,7 @@ int kern_entry(void)
     check_threads();
     check_address_spaces();
     check_user();
+    check_user_preemption();
     run_echo();
     printk("ZOS ready\n");
 

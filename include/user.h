@@ -3,7 +3,7 @@
 
 #include "types.h"
 
-/* Enter one foreground task with IRQs off; return here on exit or fault. */
+/* Enter Ring 3 on the current thread with IRQs off; return here on exit or fault. */
 int user_enter(uint32_t pc, uint32_t sp);
 void user_leave(int status) __attribute__((noreturn));
 

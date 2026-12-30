@@ -12,6 +12,11 @@
 static struct address_space kernel_space;
 static struct address_space *current;
 
+struct address_space *address_space_current(void)
+{
+    return current;
+}
+
 void address_space_activate(struct address_space *space)
 {
     if (!space)

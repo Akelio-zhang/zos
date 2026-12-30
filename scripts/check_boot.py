@@ -11,7 +11,9 @@ EXPECTED = {
     "normal": ["Hello, OS kernel!", "PIT: ", "PMM: ", "VMM: ", "Heap: ", "Threads: ",
                "Address spaces: Ring 3 data isolated", "Address spaces: frames reclaimed",
                "Ring 3: syscall write", "CPU exception 14: error=0x5",
-               "Ring 3: fault isolated", "hello ZOS", "echo: exit 0",
+               "Ring 3: fault isolated", "CPU exception 14: error=0x5",
+               "User tasks: preempted, resumed, fault isolated, frames reclaimed",
+               "hello ZOS", "echo: exit 0",
                "again", "echo: exit 0", "ZOS ready"],
     "exceptions": [
         "Hello, OS kernel!",

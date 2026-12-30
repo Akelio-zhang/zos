@@ -49,3 +49,31 @@ user_isolation_probe:
     int 0x80
     ud2
 user_isolation_probe_end:
+
+; Data page: private tag, counter, stop command. Keep the tag live in
+; both EDI and the user stack across arbitrary timer interrupts.
+global user_spin, user_spin_end
+user_spin:
+    mov esi, 0x40001000
+    mov edi, [esi]
+    push edi
+.loop:
+    cmp edi, [esi]
+    jne .bad
+    cmp edi, [esp]
+    jne .bad
+    inc dword [esi + 4]
+    mov eax, [esi + 8]
+    test eax, eax
+    jz .loop
+    cmp eax, 1
+    jne .exit
+    mov eax, [0xb8000]      ; A: deliberate supervisor-page fault
+.bad:
+    ud2
+.exit:
+    pop ebx                 ; B: return its private tag
+    mov eax, 2
+    int 0x80
+    ud2
+user_spin_end:

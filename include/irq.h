@@ -9,7 +9,7 @@
 void pic_init(void);
 void pit_init(void);
 uint32_t pit_ticks(void);
-void irq_dispatch(unsigned int irq);
+void irq_dispatch(unsigned int irq, int from_user);
 
 static inline void irq_enable(void)
 {
