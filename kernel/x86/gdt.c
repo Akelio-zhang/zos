@@ -25,7 +25,15 @@ static struct {
     uint32_t prev, esp0, ss0, unused[22];
     uint16_t trap, iomap;
 } __attribute__((packed)) tss;
-static uint8_t ring0_stack[8192] __attribute__((aligned(16)));
+void gdt_set_esp0(uint32_t sp)
+{
+    tss.esp0 = sp;
+}
+
+uint32_t gdt_get_esp0(void)
+{
+    return tss.esp0;
+}
 
 extern void gdt_load(const struct gdtr *ptr, uint32_t code, uint32_t data);
 
@@ -36,7 +44,7 @@ void gdt_init(void)
     const uint16_t selector = TSS_SEL;
 
     tss.ss0 = KERNEL_DS;
-    tss.esp0 = (uint32_t)(ring0_stack + sizeof(ring0_stack));
+    /* user_enter sets ESP0 before the first transition to Ring 3. */
     tss.iomap = sizeof(tss);
     gdt[5] = (sizeof(tss) - 1) | ((uint64_t)(base & 0xFFFFFF) << 16) |
              (0x89ULL << 40) | ((uint64_t)(base >> 24) << 56);
