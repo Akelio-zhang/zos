@@ -64,13 +64,16 @@ static uint32_t build_stack(struct address_space *space, int argc,
     uint32_t phys, sp = PAGE_SIZE, args[MAX_ARGS], *words;
     int i;
 
-    if (argc < 1 || argc > MAX_ARGS)
+    if (!argv || argc < 1 || argc > MAX_ARGS)
         return 0;
     phys = address_space_map_user(space, STACK_BASE, 1);
     if (!phys)
         return 0;
     for (i = argc - 1; i >= 0; i--) {
-        uint32_t len = strlen(argv[i]) + 1;
+        uint32_t len;
+        if (!argv[i])
+            return 0;
+        len = strlen(argv[i]) + 1;
         if (len > sp)
             return 0;
         sp -= len;
@@ -88,14 +91,14 @@ static uint32_t build_stack(struct address_space *space, int argc,
     return STACK_BASE + sp;
 }
 
-int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const argv[])
+int elf_load(struct address_space *space, struct elf_entry *entry,
+             const uint8_t *image, uint32_t size, int argc, const char *const argv[])
 {
     const struct elf_header *header = (const struct elf_header *)image;
-    struct address_space space = {0};
     uint32_t i, sp;
-    int executable_entry = 0, status = -1;
+    int executable_entry = 0;
 
-    if (!valid_header(header, size) || address_space_create(&space) < 0)
+    if (!image || !valid_header(header, size) || address_space_create(space) < 0)
         return -1;
     for (i = 0; i < header->phnum; i++) {
         const struct program_header *p = (const struct program_header *)
@@ -104,21 +107,36 @@ int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const arg
             continue;
         if (!p->memsz && !p->filesz)
             continue;
-        if (load_segment(&space, p, image, size) < 0)
-            goto done;
+        if (load_segment(space, p, image, size) < 0)
+            goto fail;
         if ((p->flags & PF_X) && header->entry >= p->va &&
             header->entry - p->va < p->filesz)
             executable_entry = 1;
     }
     if (!executable_entry)
-        goto done;
-    sp = build_stack(&space, argc, argv);
-    if (sp) {
-        address_space_activate(&space);
-        status = user_enter(header->entry, sp);
-        address_space_activate(NULL);
-    }
-done:
+        goto fail;
+    sp = build_stack(space, argc, argv);
+    if (!sp)
+        goto fail;
+    entry->pc = header->entry;
+    entry->sp = sp;
+    return 0;
+fail:
+    address_space_destroy(space);
+    return -1;
+}
+
+int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const argv[])
+{
+    struct address_space space = {0};
+    struct elf_entry entry;
+    int status;
+
+    if (elf_load(&space, &entry, image, size, argc, argv) < 0)
+        return -1;
+    address_space_activate(&space);
+    status = user_enter(entry.pc, entry.sp);
+    address_space_activate(NULL);
     address_space_destroy(&space);
     return status;
 }
