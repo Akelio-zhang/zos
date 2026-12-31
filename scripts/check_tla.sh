@@ -1,29 +1,10 @@
 #!/bin/sh
-# Run from the repository root. Keep the tools, TLC state and traces under BUILD.
 set -eu
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
-version=1.8.0
-sha256=649f217632db06cd5ae2f6e4fc82a0ea0872e6471f7b6b59fe19a3e02db5abdf
-jar="$out/tla2tools-$version.jar"
-
-verify() {
-    printf '%s  %s\n' "$sha256" "$1" | shasum -a 256 -c -
-}
-
-if [ ! -f "$jar" ]; then
-    curl -fsSL --retry 2 -o "$jar.part" \
-        "https://github.com/tlaplus/tlaplus/releases/download/v$version/tla2tools.jar"
-    verify "$jar.part"
-    mv "$jar.part" "$jar"
-else
-    verify "$jar"
-fi
-
 cd formal
 tlc() {
-    java -XX:+UseParallelGC -Xmx768m -cp "$jar" tlc2.TLC -workers 1 \
-        -noGenerateSpecTE -metadir "$out/states" "$@"
+    sh ../scripts/tlc.sh "$out" "$@"
 }
 
 # A parser error, a different violation, or a mutant passing is a test failure.

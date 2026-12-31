@@ -6,7 +6,7 @@ checks its SHA-256 on every run. No JAR is committed. To run offline, put
 the same release JAR at `build/tla/tla2tools-1.8.0.jar` first.
 
 `make verify` also runs the existing `make check` on the compiled kernel.
-The CI jobs are independent so the QEMU job does not need Java.
+The standalone P0/P1 job needs no compiler. The QEMU job also runs P2 with Java.
 Use `make check-tla-p1` for the smaller memory and timer checks alone.
 
 ## P0: scheduler, process lifetime and context switch
@@ -114,3 +114,64 @@ no mechanical refinement proof connects them to P0 or the implementation.
 | `MemoryFaults` | `LeakPending` loses an unmapped text frame | `FrameAccounting` |
 | `TimerFaults` | `MissEOI` leaves IRQ0 in service | `AckBeforeDispatch` |
 | `TimerFaults` | `DropSuspended` discards other handlers' frames | `FrameOwnership` |
+
+## P2: ELF allocation traces against Memory.Next
+
+Run `make check-trace` with the normal kernel toolchain, Python 3, QEMU
+and the TLC prerequisites above. It is part of `make verify` and CI.
+Only the separate trace build uses `ZOS_TEST_TRACE`; no debug-port writes
+or test driver are linked into the normal kernel.
+
+1. **Generate.** `ELFCases.tla` extends `Memory`. Its `CaseStep` intersects
+   `Next` with the workload: echo skips BSS, counter needs it, allocation
+   only fails at exhaustion, and a null argv element aborts at Args.
+   TLC emits a vector on a reachable failure or publication edge, not on
+   initialization. The 14 cases cover 0–5 free frames for both images and
+   invalid argv at budget 5. Only the inputs go into `build/trace/cases.inc`.
+2. **Execute.** `tests/elf_trace.c` runs the linked ELF loader with one CPU,
+   IRQs off, 8 MiB, and a known pool released from the real PMM. QEMU TCG
+   with fixed instruction counting writes NDJSON via port 0xe9. A second
+   boot must produce identical bytes. This checks reproducibility for this
+   workload, not arbitrary interrupt or SMP schedules.
+3. **Replay.** TLC reads `actual/trace.ndjson` directly through the Json
+   module. `ELFTrace.tla` starts a separate cursor for each input and
+   compares each observation to the unique constrained model successor.
+   No Python code implements allocation or checks the transition rules.
+   Every trial must be present, in order within that trial, and end after
+   exactly one teardown. Only that terminal state permits stuttering.
+
+### Observation mapping
+
+| Event | Instrumentation | Model transition |
+| --- | --- | --- |
+| Begin / Release | test driver, before load / explicit teardown | Begin(1) |
+| Directory, Text, Table, Data, Stack | `kernel/mm/vmm.c`, just after allocation, before initialization | Allocate |
+| Abort | directory allocation failure or `elf_load` fail label **after** local mapping rollback | Abort |
+| Publish | successful `elf_load` return | Publish |
+| Destroy | failed return or completed explicit teardown | Destroy |
+
+The first observation fixes the sorted physical addresses of the free
+pool. Frame i in the model means pool[i], **not** the i-th address returned
+by the allocator. The runner samples the PMM busy bits (mask bit i-1), free
+count, returned frame and its zero contents, private directory, hardware
+CR3, VMM active directory and IF at the boundaries above. Destroy groups the
+internal page frees into one transition. These checks do not cover every
+intermediate write, PTE permission, ELF byte, user execution or scheduler
+transition. Changing ELF layout or allocator policy requires reviewing the
+mapping and the workload restriction, not just regenerating expected output.
+
+### Failure triage
+
+Open `build/trace/actual/ELFTrace.log` and search for `expected` and
+`observed`. The trial is [0 for echo or 1 for counter, budget, bad argv];
+step numbers start at 1. The first-fit negative control links
+`tests/second_fit.c` with `--wrap=pmm_alloc` into a separate kernel. With
+two frames available it returns the second one, preserving the free count.
+Both this actual code deviation and a missing final event must violate
+`ReplayOK`; parser errors or QEMU crashes do not count. Their logs are
+under `build/trace/second-fit/` and `build/trace/truncated/`.
+
+Replay a saved run without rebuilding (from the repository root):
+
+    (cd build/trace/actual && sh ../../../scripts/tlc.sh ../../tla \
+        -config ../../../formal/ELFTrace.cfg ELFTrace)

@@ -14,6 +14,10 @@ S_SOURCES := boot/boot.s $(sort $(shell find kernel -name '*.s'))
 C_OBJECTS := $(C_SOURCES:%.c=$(BUILD)/%.o)
 S_OBJECTS := $(S_SOURCES:%.s=$(BUILD)/%.o)
 OBJECTS := $(S_OBJECTS) $(C_OBJECTS)
+ifeq ($(TRACE),1)
+OBJECTS += $(BUILD)/tests/elf_trace.o
+override CPPFLAGS += -DZOS_TEST_TRACE -I$(BUILD)
+endif
 
 KERNEL_CFLAGS := -std=gnu89 -m32 -march=i386 -Wall -ffreestanding -g \
                  -fno-pie -fno-stack-protector -fno-omit-frame-pointer \
@@ -25,6 +29,9 @@ all: $(KERNEL)
 
 $(KERNEL): $(OBJECTS) scripts/kernel.ld Makefile
 	$(LD) -T scripts/kernel.ld -m elf_i386 -nostdlib $(OBJECTS) -o $@
+
+$(BUILD)/hx_mutant: $(OBJECTS) $(BUILD)/tests/second_fit.o scripts/kernel.ld Makefile
+	$(LD) -T scripts/kernel.ld -m elf_i386 -nostdlib --wrap=pmm_alloc $(filter %.o,$^) -o $@
 
 $(BUILD)/%.o: %.c Makefile
 	@mkdir -p $(@D)
@@ -55,8 +62,13 @@ debug: $(KERNEL)
 clean:
 	$(RM) -r $(BUILD)
 
-.PHONY: check check-pressure check-tla check-tla-p1 verify
-verify: check-tla check
+.PHONY: check check-pressure check-tla check-tla-p1 check-trace verify
+verify: check-tla check check-trace
+
+check-trace:
+	python3 scripts/check_trace.py generate "$(BUILD)"
+	$(MAKE) TRACE=1 BUILD=$(BUILD)/trace all $(BUILD)/trace/hx_mutant
+	python3 scripts/check_trace.py validate "$(BUILD)" "$(QEMU)"
 
 check-tla:
 	sh scripts/check_tla.sh "$(BUILD)/tla"

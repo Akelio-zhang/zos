@@ -1,4 +1,5 @@
 #include "vmm.h"
+#include "elf_trace.h"
 #include "irq.h"
 #include "debug.h"
 
@@ -63,6 +64,7 @@ int address_space_create(struct address_space *space)
 
     assert(space && !space->directory, "Address space already initialized");
     space->directory = (uint32_t *)pmm_alloc();
+    trace_event(space->directory ? "Directory" : "Abort", (uint32_t)space->directory);
     if (!space->directory)
         return -1;
 
@@ -90,12 +92,15 @@ uint32_t address_space_map_user(struct address_space *space, uint32_t va,
     phys = pmm_alloc();
     if (!phys)
         return 0;
+    trace_event(va == USER_BASE ? "Text" :
+                va == USER_LIMIT - PAGE_SIZE ? "Stack" : "Data", phys);
     if (!table) {
         table = (uint32_t *)pmm_alloc();
         if (!table) {
             pmm_free(phys);
             return 0;
         }
+        trace_event("Table", (uint32_t)table);
         space->directory[index] = (uint32_t)table | PRESENT | WRITE | USER;
     }
     table[TABLE(va)] = phys | PRESENT | USER | (writable ? WRITE : 0);

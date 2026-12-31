@@ -187,14 +187,15 @@ round, then verify the full heap is available. Look for:
 This still uses single-CPU boot-owned processes. No user-visible PID,
 parent/child relationships, fork, exec or wait system calls are added.
 
-## P0/P1: model checks and low-memory regression tests
+## P0–P2: model checks, low-memory tests and implementation traces
 
     make check-tla      # scheduler, process lifetime, memory and PIT IRQ models
     make check-tla-p1   # just the memory and timer models
     make check-pressure # QEMU with 8 MiB, using real allocator exhaustion
-    make verify         # all TLC checks and three QEMU boots
+    make check-trace    # TLC-generated ELF loads and actual QEMU trace replay
+    make verify         # all model, boot and trace checks
 
-The model check needs Java 21, curl and shasum, not an x86 toolchain.
+The standalone check-tla target needs Java 21, curl and shasum, not an x86 toolchain.
 It downloads a checksum-pinned TLC jar into build/tla on first use.
 See formal/README.md for the bounded model, assumptions, source mapping
 and how to inspect a failing trace. Model checking the design is not a
@@ -205,3 +206,9 @@ one per failed counter spawn, and checks rollback at budgets of 0-5 free
 frames. Six frames suffice to spawn; a seventh supplies the test mailbox.
 The same handle must make progress, exit and return every frame. This boot
 also reads the PIC in-service bit around the timer acknowledgement.
+
+The trace target needs both toolchains. TLC drives the real ELF loader
+through 14 success and failure cases. Two QEMU boots must yield identical
+events; TLC checks those events against Memory.Next. A second-fit allocator
+and a truncated trace must both be rejected. Inspect the recorded NDJSON
+and replay log in build/trace/actual/. See formal/README.md for the mapping.

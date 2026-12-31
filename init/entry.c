@@ -11,6 +11,7 @@
 #include "string.h"
 #include "user.h"
 #include "elf_user.h"
+#include "elf_trace.h"
 #include "process.h"
 #include "counter_probe.h"
 
@@ -449,6 +450,10 @@ int kern_entry(void)
     init_debug();
     console_clear();
     idt_init();
+#ifdef ZOS_TEST_TRACE
+    check_elf_trace();
+    return 0;
+#endif
     printk_color(rc_black, rc_green, "Hello, OS kernel!\n");
 #ifdef ZOS_TEST_EXCEPTIONS
     asm volatile ("int3" : : : "memory");
