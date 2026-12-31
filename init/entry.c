@@ -12,6 +12,7 @@
 #include "user.h"
 #include "elf_user.h"
 #include "elf_trace.h"
+#include "kernel_trace.h"
 #include "process.h"
 #include "counter_probe.h"
 
@@ -378,15 +379,7 @@ static void check_processes(void)
 }
 
 #ifdef ZOS_TEST_PRESSURE
-/* Hold idle frames in an intrusive list using the supervisor identity map.
- * This exercises real PMM exhaustion without an allocator failure hook. */
-static void release_frame(uint32_t *held)
-{
-    uint32_t frame = *held;
-    assert(frame, "Too few frames for pressure check");
-    *held = *(uint32_t *)frame;
-    pmm_free(frame);
-}
+#include "test_frames.h"
 
 static void check_pressure(void)
 {
@@ -396,13 +389,10 @@ static void check_pressure(void)
     struct address_space *kernel = address_space_current();
     volatile struct counter_probe *probe;
     uint32_t size = counter_elf_end - counter_elf_start;
-    uint32_t before = pmm_free_pages(), held = 0, frame, budget, cr3;
+    uint32_t before = pmm_free_pages(), held = 0, budget, cr3;
     void *block;
 
-    while ((frame = pmm_alloc()) != 0) {
-        *(uint32_t *)frame = held;
-        held = frame;
-    }
+    hold_free_frames(&held);
     /* counter: directory, text, page table, BSS, user stack, kernel stack. */
     for (budget = 0; budget < 6; ++budget) {
         assert(pmm_free_pages() == budget, "Incorrect frame budget");
@@ -452,6 +442,9 @@ int kern_entry(void)
     idt_init();
 #ifdef ZOS_TEST_TRACE
     check_elf_trace();
+    return 0;
+#elif defined(ZOS_TEST_SCHEDULE)
+    check_kernel_trace();
     return 0;
 #endif
     printk_color(rc_black, rc_green, "Hello, OS kernel!\n");

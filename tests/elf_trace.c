@@ -1,6 +1,7 @@
 /* Test-only kernel. One CPU, interrupts masked, one ELF load at a time.
  * QEMU debugcon is independent of the VGA console and of the guest clock. */
-#include "common.h"
+#include "trace_output.h"
+#include "test_frames.h"
 #include "debug.h"
 #include "elf_trace.h"
 #include "elf_user.h"
@@ -25,19 +26,6 @@ static uint32_t pool[5], step;
 int trace_running(void)
 {
     return running != NULL;
-}
-
-static void emit(const char *s)
-{
-    while (*s)
-        outb(0xe9, *s++);
-}
-
-static void number(uint32_t n)
-{
-    if (n >= 10)
-        number(n / 10);
-    outb(0xe9, '0' + n % 10);
 }
 
 void trace_event(const char *event, uint32_t frame)
@@ -112,29 +100,19 @@ static void run_trial(const struct trial *t)
 
 void check_elf_trace(void)
 {
-    uint32_t i, j, held = 0, f;
+    uint32_t i, j, held = 0;
 
     pmm_init(glb_mboot_ptr);
     vmm_init();
     /* Use the real PMM to hold all but the selected number of frames. */
-    while ((f = pmm_alloc()) != 0) {
-        *(uint32_t *)f = held;
-        held = f;
-    }
+    hold_free_frames(&held);
     for (i = 0; i < sizeof(trials) / sizeof(trials[0]); ++i) {
         const struct trial *t = &trials[i];
         assert(t->budget <= sizeof(pool) / sizeof(pool[0]), "Invalid trace budget");
-        for (j = t->budget; j; --j) {
-            assert(held, "Trace exhausted its frame pool");
-            pool[j - 1] = held;
-            held = *(uint32_t *)held;
-            pmm_free(pool[j - 1]);
-        }
+        for (j = t->budget; j; --j)
+            pool[j - 1] = release_frame(&held);
         run_trial(t);
-        while ((f = pmm_alloc()) != 0) {
-            *(uint32_t *)f = held;
-            held = f;
-        }
+        hold_free_frames(&held);
     }
     outb(0xf4, 0); /* isa-debug-exit: host status 1 */
 }

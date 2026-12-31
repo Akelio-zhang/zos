@@ -1,4 +1,5 @@
 #include "process.h"
+#include "kernel_trace.h"
 #include "elf_user.h"
 #include "thread.h"
 #include "irq.h"
@@ -14,6 +15,7 @@ int process_spawn(struct process *p, const uint8_t *image, uint32_t size,
         return -1;
     if (elf_load(&p->space, &entry, image, size, argc, argv) < 0)
         return -1;
+    trace_kernel("Load", 0);
     p->main_thread = thread_create_user(&p->space, entry.pc, entry.sp);
     if (!p->main_thread) {
         address_space_destroy(&p->space);
@@ -34,8 +36,10 @@ int process_reap(struct process *p)
     assert(irq_disabled(), "Process reap with IRQs enabled");
     assert(process_finished(p), "Reaping an unfinished process");
     status = thread_status(p->main_thread);
+    trace_kernel("ReadStatus", status);
     thread_reap(p->main_thread);
     p->main_thread = NULL;
+    trace_kernel("Unlink", 0);
     address_space_destroy(&p->space);
     return status;
 }

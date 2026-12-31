@@ -1,4 +1,5 @@
 #include "thread.h"
+#include "kernel_trace.h"
 #include "vmm.h"
 #include "gdt.h"
 #include "user.h"
@@ -32,6 +33,22 @@ void threads_init(void)
     current = &boot;
 }
 
+#ifdef ZOS_TEST_SCHEDULE
+/* Observe the actual ring, including the brief linked-but-unpublished node. */
+unsigned int trace_queue(struct trace_node *nodes)
+{
+    const struct thread *t = &boot;
+    unsigned int n = 0;
+    do {
+        assert(t && n <= TRACE_PROCS, "Invalid trace ring");
+        nodes[n++] = (struct trace_node){t, t->space, t->stack,
+                                         t == current, t->exited, t->status};
+        t = t->next;
+    } while (t != &boot);
+    return n;
+}
+#endif
+
 static struct thread *allocate_thread(void)
 {
     struct thread *t;
@@ -41,12 +58,14 @@ static struct thread *allocate_thread(void)
     /* The new node becomes visible before its entry context is filled. */
     assert(current == &boot && irq_disabled(), "Unsafe thread creation");
     t = kmalloc(sizeof(*t));
+    trace_kernel(t ? "TCB" : "NoTCB", 0);
     if (!t)
         return NULL;
     *t = (struct thread){0};
     t->stack = pmm_alloc();
     if (!t->stack) {
         kfree(t);
+        trace_kernel("NoStack", 0);
         return NULL;
     }
 
@@ -62,6 +81,7 @@ static struct thread *allocate_thread(void)
         ;
     t->next = &boot;
     tail->next = t;
+    trace_kernel("Linked", 0);
     return t;
 }
 
@@ -130,8 +150,10 @@ static void schedule(int from_user)
     assert(irq_disabled() && !boot.exited, "Unsafe scheduling state");
     while (next->exited)
         next = next->next;
-    if (next == prev)
+    if (next == prev) {
+        trace_kernel("Skip", 0);
         return;
+    }
     /* Save the live directory too: boot may be running a foreground ELF.
      * IRQs stay off until the next trampoline or interrupt return. */
     if (prev == &boot || prev->fn)
@@ -148,10 +170,14 @@ static void schedule(int from_user)
         ++prev->preemptions;
     }
     current = next;
+    trace_kernel("Schedule", 0);
     if (prev->space != next->space)
         address_space_activate(next->space);
+    trace_kernel("Activate", 0);
     gdt_set_esp0(next->esp0);
+    trace_kernel("Restore", 0);
     thread_switch(&prev->sp, next->sp);
+    trace_kernel("Switch", 0);
     /* This call returns on prev's stack when a later switch resumes it. */
     assert(current == prev && !prev->exited && irq_disabled(),
            "Resumed wrong thread");
@@ -161,12 +187,14 @@ static void schedule(int from_user)
 
 void threads_on_tick(int from_user)
 {
+    trace_kernel("Tick", from_user);
     if (current && pit_ticks() % 5 == 0)
         schedule(from_user);
 }
 
 void thread_run(void)
 {
+    trace_first_switch();
     if (current->fn) {
         irq_enable();
         current->fn();
@@ -177,6 +205,7 @@ void thread_run(void)
         current->status = user_enter(current->user_pc, current->user_sp);
     }
     current->exited = 1;
+    trace_kernel("Leave", current->status);
     schedule(0);
     panic("Exited thread ran again");
 }

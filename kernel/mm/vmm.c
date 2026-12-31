@@ -1,5 +1,6 @@
 #include "vmm.h"
 #include "elf_trace.h"
+#include "kernel_trace.h"
 #include "irq.h"
 #include "debug.h"
 
@@ -72,6 +73,7 @@ int address_space_create(struct address_space *space)
      * supervisor-only tables permanently; all other entries start empty. */
     for (i = 0; i < DIRECTORY(PHYS_LIMIT); i++)
         space->directory[i] = kernel_space.directory[i];
+    trace_kernel("Spawn", 0);
     return 0;
 }
 

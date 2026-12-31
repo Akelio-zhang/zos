@@ -1,5 +1,6 @@
 #include "elf_user.h"
 #include "elf_trace.h"
+#include "kernel_trace.h"
 #include "string.h"
 #include "vmm.h"
 
@@ -123,6 +124,7 @@ int elf_load(struct address_space *space, struct elf_entry *entry,
     return 0;
 fail:
     trace_event("Abort", 0);
+    trace_kernel("RejectImage", 0);
     address_space_destroy(space);
     return -1;
 }

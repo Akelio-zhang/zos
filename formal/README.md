@@ -115,9 +115,9 @@ no mechanical refinement proof connects them to P0 or the implementation.
 | `TimerFaults` | `MissEOI` leaves IRQ0 in service | `AckBeforeDispatch` |
 | `TimerFaults` | `DropSuspended` discards other handlers' frames | `FrameOwnership` |
 
-## P2: ELF allocation traces against Memory.Next
+## P2.1: ELF allocation traces against Memory.Next
 
-Run `make check-trace` with the normal kernel toolchain, Python 3, QEMU
+Run `make check-elf-trace` with the normal kernel toolchain, Python 3, QEMU
 and the TLC prerequisites above. It is part of `make verify` and CI.
 Only the separate trace build uses `ZOS_TEST_TRACE`; no debug-port writes
 or test driver are linked into the normal kernel.
@@ -175,3 +175,79 @@ Replay a saved run without rebuilding (from the repository root):
 
     (cd build/trace/actual && sh ../../../scripts/tlc.sh ../../tla \
         -config ../../../formal/ELFTrace.cfg ELFTrace)
+
+## P2.2–P2.4: process and preemption replay
+
+Run `make check-schedule` (also in `make check-trace` and `make verify`).
+The `ZOS_TEST_SCHEDULE` build has a separate Boot driver. It does not
+replace the scheduler, CPU interrupt gates, PIT, ELF loader or Ring-3 code.
+It uses QEMU TCG with one CPU and fixed instruction counting. The runner
+requires two boots of the same binary to produce identical NDJSON.
+
+`KernelCases.tla` constrains `Kernel!Next` to the finite workload in
+`Plan`. TLC checks each reachable command boundary and emits the Boot
+commands into `build/schedule/cases.txt`. The compiled inputs are commands,
+slots and tick budgets, **not** the expected queue, execution order or
+register values. The plan covers the following cases:
+
+- Exhaust the heap after a successful ELF load, leave exactly four frames
+  so echo cannot allocate a kernel stack, and reject invalid argv.
+- Launch two non-yielding counters and a task that faults in Ring 3. Run
+  through a second rotation before reaping the faulted thread.
+- Stop counters independently, reuse a reaped slot for echo, and schedule
+  with only Boot left. Repeat with a different queue and exit order.
+
+A Pulse makes Boot execute one quantum of `sti; hlt; cli` waits. A nonzero
+slot also sets its counter's stop flag before waiting. Ring-3 ticks happen
+on the PIT, **in addition** to Boot's waits. Short-lived tasks are expected
+to exit before the next timer tick. This controlled workload tests the real
+switch paths, not every instruction-level interleaving. P0 explores alternate
+abstract schedules separately. Arbitrary timing, SMP, PIT rollover during
+the trace and instruction-level refinement remain outside the replay claim.
+
+### From actual state to Kernel.Next
+
+`KernelTrace.tla` checks one record per constrained transition. The command
+index advances only on return to a Boot boundary. The cursor must consume
+the entire log and finish with no live handles. No dropped events or extra
+stuttering steps are allowed. Slot 0 is Boot; 1–3 are stable process handles;
+9 represents Nil. Counters use a zero return tag and user #PF produces 142.
+
+| Observation | Where it comes from | What replay checks |
+| --- | --- | --- |
+| Spawn through Publish or rollback | VMM, ELF, allocator, process driver | Directory acquisition, image/TCB/stack outcome, actual ring before publication, handle after return. |
+| Tick, Leave, ReadStatus, Unlink, Destroy | IRQ path, thread return, process teardown and caller | PIT count and interrupted privilege, exited status, actual returned status, queue removal and resource ownership. |
+| Schedule, Skip, Activate, Restore | Between operations in `schedule` | Next runnable thread, active directory, hardware CR3 and TSS.ESP0, with IF clear. |
+| Switch, FirstEntry | Returning stack or new trampoline, then first trap from Ring 3 | Actual ESP stack owner, restored ESP0, and first-entry ESP0 before the trap changes state. |
+
+The actor IDs come from the circular list and published thread pointers.
+Only a still-unpublished node uses the in-flight slot. Physical directory
+and stack identities are bound at Spawn and Linked, checked for alignment
+and uniqueness, and discarded at teardown. The first Ring-3 trap binds
+the exact ESP0 inside its stack. Re-entry must restore that same value.
+Boot and an unentered thread initially have zero ESP0. Frame counts and
+heap reclamation are checked independently in the driver.
+
+Inspect `build/schedule/actual/trace.ndjson` and `KernelTrace.log`.
+A linker-wrapped `process_reap` that changes 142 to 0 must be rejected
+even though it frees all resources. The other negative runs remove the
+last record or alter CR3 or ESP0 in a **copy** of a resume observation.
+A timeout, QEMU crash or TLC parse error is not an expected violation.
+
+    (cd build/schedule/actual && sh ../../../scripts/tlc.sh ../../tla \
+        -config ../../../formal/KernelTrace.cfg KernelTrace)
+
+## P2.5: detecting drift
+
+`formal/contracts.json` maps covered source files to their review files
+and expected event vocabulary. `make check-contracts` checks file presence,
+model/driver invariant parity, case/replay constants, deadlock checking
+and the common scheduling quantum. Both trace tests check their observed
+event sets against this map **after** actual TLC replay.
+
+For a change review, use `make check-contracts CONTRACT_BASE=origin/master`.
+CI supplies the pull-request base or pre-push commit. Changes to a mapped
+source require a corresponding spec/driver review, or an explanation here
+if the abstraction remains unchanged. The path check is a review reminder:
+it cannot evaluate a justification or prove semantic equivalence. Keep
+the map current when moving code or adding new subsystem boundaries.

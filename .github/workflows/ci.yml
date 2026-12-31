@@ -17,6 +17,13 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check implementation changes against the model review map
+        env:
+          CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: make check-contracts
       - name: Check P0 and P1 properties and counterexamples
         run: |
           export PATH="$JAVA_HOME_21_X64/bin:$PATH"
@@ -37,7 +44,7 @@ jobs:
           sudo apt-get install --yes --no-install-recommends nasm qemu-system-x86
       - name: Build and boot test images
         run: make -j2 CFLAGS=-Werror check
-      - name: Replay QEMU ELF traces against the memory model
+      - name: Replay QEMU memory, process and scheduler traces with TLC
         run: |
           export PATH="$JAVA_HOME_21_X64/bin:$PATH"
           make -j2 CFLAGS=-Werror check-trace
