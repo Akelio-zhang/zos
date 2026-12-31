@@ -9,6 +9,7 @@ int process_spawn(struct process *p, const uint8_t *image, uint32_t size,
 {
     struct elf_entry entry;
 
+    assert(irq_disabled(), "Process spawn with IRQs enabled");
     if (p->main_thread || p->space.directory)
         return -1;
     if (elf_load(&p->space, &entry, image, size, argc, argv) < 0)
@@ -30,6 +31,7 @@ int process_reap(struct process *p)
 {
     int status;
 
+    assert(irq_disabled(), "Process reap with IRQs enabled");
     assert(process_finished(p), "Reaping an unfinished process");
     status = thread_status(p->main_thread);
     thread_reap(p->main_thread);

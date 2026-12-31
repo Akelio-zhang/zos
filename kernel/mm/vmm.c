@@ -1,4 +1,5 @@
 #include "vmm.h"
+#include "irq.h"
 #include "debug.h"
 
 #define ENTRIES 1024U
@@ -19,6 +20,9 @@ struct address_space *address_space_current(void)
 
 void address_space_activate(struct address_space *space)
 {
+    uint32_t cr3;
+
+    assert(irq_disabled(), "Address space switch with IRQs enabled");
     if (!space)
         space = &kernel_space;
     assert(space->directory, "Activating an empty address space");
@@ -26,6 +30,8 @@ void address_space_activate(struct address_space *space)
      * accessible across the switch. Reloading CR3 also flushes the TLB. */
     asm volatile ("mov %0, %%cr3" : : "r" (space->directory) : "memory");
     current = space;
+    asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+    assert(cr3 == (uint32_t)current->directory, "Stale CR3 after activation");
 }
 
 void vmm_init(void)
@@ -124,6 +130,7 @@ void address_space_destroy(struct address_space *space)
     const uint32_t index = DIRECTORY(USER_BASE);
     uint32_t i, *table;
 
+    assert(irq_disabled(), "Address space teardown with IRQs enabled");
     assert(space && space != &kernel_space && space != current &&
            space->directory, "Destroying an invalid or active address space");
     table = (uint32_t *)ADDR(space->directory[index]);

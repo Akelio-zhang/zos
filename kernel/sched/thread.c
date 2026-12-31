@@ -34,10 +34,13 @@ void threads_init(void)
 
 static struct thread *allocate_thread(void)
 {
-    struct thread *t = kmalloc(sizeof(*t));
+    struct thread *t;
     uint32_t *sp;
     struct thread *tail;
 
+    /* The new node becomes visible before its entry context is filled. */
+    assert(current == &boot && irq_disabled(), "Unsafe thread creation");
+    t = kmalloc(sizeof(*t));
     if (!t)
         return NULL;
     *t = (struct thread){0};
@@ -110,6 +113,7 @@ int thread_finished(const struct thread *t)
 void thread_reap(struct thread *t)
 {
     struct thread *prev = &boot;
+    assert(current == &boot && irq_disabled(), "Unsafe thread reap");
     assert(t != current && t != &boot && t->exited, "Reaping a running thread");
     while (prev->next != t && prev->next != &boot)
         prev = prev->next;
@@ -123,6 +127,7 @@ static void schedule(int from_user)
 {
     struct thread *prev = current, *next = prev->next;
 
+    assert(irq_disabled() && !boot.exited, "Unsafe scheduling state");
     while (next->exited)
         next = next->next;
     if (next == prev)
@@ -147,6 +152,11 @@ static void schedule(int from_user)
         address_space_activate(next->space);
     gdt_set_esp0(next->esp0);
     thread_switch(&prev->sp, next->sp);
+    /* This call returns on prev's stack when a later switch resumes it. */
+    assert(current == prev && !prev->exited && irq_disabled(),
+           "Resumed wrong thread");
+    assert(address_space_current() == prev->space && gdt_get_esp0() == prev->esp0,
+           "Wrong address space or ESP0 on resume");
 }
 
 void threads_on_tick(int from_user)
@@ -162,6 +172,8 @@ void thread_run(void)
         current->fn();
         irq_disable();
     } else {
+        assert(current->space == address_space_current() && irq_disabled(),
+               "Invalid first user entry");
         current->status = user_enter(current->user_pc, current->user_sp);
     }
     current->exited = 1;

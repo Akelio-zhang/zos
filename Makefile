@@ -55,7 +55,12 @@ debug: $(KERNEL)
 clean:
 	$(RM) -r $(BUILD)
 
-.PHONY: check
+.PHONY: check check-tla verify
+verify: check-tla check
+
+check-tla:
+	sh scripts/check_tla.sh "$(BUILD)/tla"
+
 check: $(KERNEL)
 	$(MAKE) BUILD=$(BUILD)/exceptions CPPFLAGS="$(CPPFLAGS) -DZOS_TEST_EXCEPTIONS" all
 	python3 scripts/check_boot.py "$(QEMU)" "$(KERNEL)" normal

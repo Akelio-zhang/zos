@@ -186,3 +186,14 @@ round, then verify the full heap is available. Look for:
 
 This still uses single-CPU boot-owned processes. No user-visible PID,
 parent/child relationships, fork, exec or wait system calls are added.
+
+## P0: scheduler, process lifetime and address-space switching
+
+    make check-tla    # TLC model check and five expected counterexamples
+    make verify       # also build and run both QEMU smoke tests
+
+The model check needs Java 21, curl and shasum, not an x86 toolchain.
+It downloads a checksum-pinned TLC jar into build/tla on first use.
+See formal/README.md for the bounded model, assumptions, source mapping
+and how to inspect a failing trace. This checks the design, not a proof
+of the C and assembly implementation.
