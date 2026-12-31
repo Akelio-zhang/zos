@@ -187,13 +187,21 @@ round, then verify the full heap is available. Look for:
 This still uses single-CPU boot-owned processes. No user-visible PID,
 parent/child relationships, fork, exec or wait system calls are added.
 
-## P0: scheduler, process lifetime and address-space switching
+## P0/P1: model checks and low-memory regression tests
 
-    make check-tla    # TLC model check and five expected counterexamples
-    make verify       # also build and run both QEMU smoke tests
+    make check-tla      # scheduler, process lifetime, memory and PIT IRQ models
+    make check-tla-p1   # just the memory and timer models
+    make check-pressure # QEMU with 8 MiB, using real allocator exhaustion
+    make verify         # all TLC checks and three QEMU boots
 
 The model check needs Java 21, curl and shasum, not an x86 toolchain.
 It downloads a checksum-pinned TLC jar into build/tla on first use.
 See formal/README.md for the bounded model, assumptions, source mapping
-and how to inspect a failing trace. This checks the design, not a proof
-of the C and assembly implementation.
+and how to inspect a failing trace. Model checking the design is not a
+proof of the C and assembly implementation.
+
+The pressure boot is part of make check. It holds all idle frames, releases
+one per failed counter spawn, and checks rollback at budgets of 0-5 free
+frames. Six frames suffice to spawn; a seventh supplies the test mailbox.
+The same handle must make progress, exit and return every frame. This boot
+also reads the PIC in-service bit around the timer acknowledgement.

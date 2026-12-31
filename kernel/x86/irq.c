@@ -1,6 +1,7 @@
 #include "irq.h"
 #include "common.h"
 #include "thread.h"
+#include "debug.h"
 
 #define PIC1 0x20
 #define PIC2 0xA0
@@ -46,6 +47,7 @@ uint32_t pit_ticks(void)
 
 void irq_dispatch(unsigned int irq, int from_user)
 {
+    assert(irq_disabled(), "IRQ gate left interrupts enabled");
     if (irq == 7 || irq == 15) {
         const uint16_t port = irq == 7 ? PIC1 : PIC2;
         outb(port, 0x0B); /* Read the in-service register. */
@@ -56,12 +58,22 @@ void irq_dispatch(unsigned int irq, int from_user)
         }
     }
 
-    if (irq == 0)
+    if (irq == 0) {
+#ifdef ZOS_TEST_PRESSURE
+        outb(PIC1, 0x0B); /* Select the in-service register. */
+        assert(inb(PIC1) & 1U, "PIT interrupt not in service");
+#endif
         ++ticks;
+    }
     if (irq >= 8)
         outb(PIC2, PIC_EOI);
     outb(PIC1, PIC_EOI);
     /* Acknowledge before switching stacks: this IRQ frame may return later. */
-    if (irq == 0)
+    if (irq == 0) {
+#ifdef ZOS_TEST_PRESSURE
+        outb(PIC1, 0x0B); /* IRQ0 must no longer be in service. */
+        assert(!(inb(PIC1) & 1U), "PIT scheduling before PIC acknowledgement");
+#endif
         threads_on_tick(from_user);
+    }
 }

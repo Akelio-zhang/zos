@@ -1,4 +1,4 @@
-# P0: boot-owned user processes
+# TLA+ checks for boot-owned user processes
 
 Run `make check-tla` from the repository root (JDK 21, `curl`, `shasum`).
 The first run fetches the official TLA+ tools 1.8.0 release; the runner
@@ -7,8 +7,9 @@ the same release JAR at `build/tla/tla2tools-1.8.0.jar` first.
 
 `make verify` also runs the existing `make check` on the compiled kernel.
 The CI jobs are independent so the QEMU job does not need Java.
+Use `make check-tla-p1` for the smaller memory and timer checks alone.
 
-## What is checked
+## P0: scheduler, process lifetime and context switch
 
 `Kernel.cfg` gives TLC one CPU, Boot, three reusable process handles, three
 interchangeable private directory IDs and the kernel directory. The global
@@ -33,7 +34,7 @@ context is filled. Boot alone creates/reaps, with IRQs off. Boot may take a
 tick via `sti; hlt; cli` between operations. The kernel asserts the IRQ,
 Boot, CR3 and resumed-context contracts at corresponding boundaries.
 
-## Counterexamples
+## P0 counterexamples
 
 `Faults.tla` supplies one TLC operator override per negative run. Each run
 must fail with TLC's invariant-violation exit code **and** the expected
@@ -48,7 +49,7 @@ invariant name. A different failure does not count. Open the corresponding
 | `StaleCR3`: change the VMM handle without reloading CR3 | `SpaceOK` |
 | `StaleESP0`: leave the previous ESP0 installed on resume | `StackOK` |
 
-## Assumptions and limits
+## P0 assumptions and limits
 
 - `WF_vars(Next)` excludes an indefinitely stalled CPU. `SF_vars(Tick)`
   requires timer progress even if Boot keeps retrying operations between
@@ -64,3 +65,52 @@ invariant name. A different failure does not count. Open the corresponding
   and does not model individual PTEs, frame allocation, user memory contents,
   instruction-level traps, other kernel workers or standalone Boot probes.
   Keep `Kernel.tla` and the C assertions in sync when these contracts change.
+
+## P1: PMM and ELF rollback
+
+`Memory.tla` expands the image resource in P0. Two reusable handles compete
+for nine usable frames out of twelve. Reserved pages model the result of
+boot memory-map filtering, not Multiboot parsing. A first-fit PMM bitmap is
+checked against the references held by each address space. Even duplicate
+references within one space violate `FrameAccounting`. `residue` tracks
+possible previous-owner contents, not bytes written by the active owner.
+
+The modeled loader acquires a directory, a text frame, the user page table,
+an optional BSS frame and the user stack. It can fail at every acquisition
+or while filling argv. If the table allocation fails, the still-unmapped
+text frame must be freed locally by `address_space_map_user`; it cannot be
+found by the later page-table walk. The checks require exact reclamation
+and unchanged peer mappings. They do not validate arbitrary ELF bytes,
+segment permissions or user stack layout.
+
+`make check-pressure` tests the implementation with a separate 8 MiB QEMU
+boot. The counter ELF has BSS and needs five image frames plus a thread
+stack. Real exhaustion exercises all six allocation failures. The test
+also passes a null argv element after stack allocation, checks the entire
+kernel heap is available, retries the same process, and verifies execution
+and teardown. The ordinary PMM smoke test checks every byte on frame reuse.
+
+## P1: PIT interrupt return
+
+`Timer.tla` expands P0's tick with Boot and two initially unstarted tasks.
+An interrupt gate clears IF. PIC1 must receive EOI before scheduling;
+a suspended handler resumes via its own saved frame, while a new task
+takes the first-entry path. A user exit or fault can also resume another
+task's handler. Every pending frame must eventually return under continued
+CPU/timer progress. A small counter wraps from 15 to 0 to include consecutive
+scheduling ticks (both divisible by five), as at the 32-bit PIT count wrap.
+Other IRQs, nested faults and hardware timing are outside the model.
+
+The pressure kernel samples the real IRQ0 in-service bit before and after
+EOI in `kernel/x86/irq.c`. The two P1 models are checked independently;
+no mechanical refinement proof connects them to P0 or the implementation.
+
+## P1 counterexamples
+
+| Override module | Injected error | Required detector |
+| --- | --- | --- |
+| `MemoryFaults` | `UseReserved` allows reserved frames | `ReservedSafe` |
+| `MemoryFaults` | `SkipZero` omits clearing | `ZeroOnReuse` |
+| `MemoryFaults` | `LeakPending` loses an unmapped text frame | `FrameAccounting` |
+| `TimerFaults` | `MissEOI` leaves IRQ0 in service | `AckBeforeDispatch` |
+| `TimerFaults` | `DropSuspended` discards other handlers' frames | `FrameOwnership` |

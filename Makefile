@@ -55,13 +55,20 @@ debug: $(KERNEL)
 clean:
 	$(RM) -r $(BUILD)
 
-.PHONY: check check-tla verify
+.PHONY: check check-pressure check-tla check-tla-p1 verify
 verify: check-tla check
 
 check-tla:
 	sh scripts/check_tla.sh "$(BUILD)/tla"
 
-check: $(KERNEL)
+check-tla-p1:
+	sh scripts/check_tla.sh "$(BUILD)/tla" Memory Timer
+
+check-pressure:
+	$(MAKE) BUILD=$(BUILD)/pressure CPPFLAGS="$(CPPFLAGS) -DZOS_TEST_PRESSURE" all
+	python3 scripts/check_boot.py "$(QEMU)" "$(BUILD)/pressure/hx_kernel" pressure
+
+check: $(KERNEL) check-pressure
 	$(MAKE) BUILD=$(BUILD)/exceptions CPPFLAGS="$(CPPFLAGS) -DZOS_TEST_EXCEPTIONS" all
 	python3 scripts/check_boot.py "$(QEMU)" "$(KERNEL)" normal
 	python3 scripts/check_boot.py "$(QEMU)" "$(BUILD)/exceptions/hx_kernel" exceptions
