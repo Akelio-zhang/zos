@@ -11,20 +11,25 @@
 #include "string.h"
 #include "user.h"
 #include "elf_user.h"
+#include "elf_trace.h"
+#include "kernel_trace.h"
 #include "process.h"
 #include "counter_probe.h"
 
 static void check_pmm(void)
 {
     uint32_t before = pmm_free_pages();
-    uint32_t a = pmm_alloc(), b = pmm_alloc(), c;
+    uint32_t a = pmm_alloc(), b = pmm_alloc(), c, i;
 
     assert(a && b && a != b, "Physical allocator did not return distinct pages");
     assert(pmm_free_pages() == before - 2, "Physical frame accounting failed");
-    *(uint8_t *)a = 0xA5;
+    for (i = 0; i < PAGE_SIZE; ++i)
+        ((uint8_t *)a)[i] = 0xA5;
     pmm_free(a);
     c = pmm_alloc();
-    assert(c == a && *(uint8_t *)c == 0, "Physical frame reuse failed");
+    assert(c == a, "Physical frame reuse failed");
+    for (i = 0; i < PAGE_SIZE; ++i)
+        assert(!((uint8_t *)c)[i], "Reused frame contains stale data");
     pmm_free(b);
     pmm_free(c);
     assert(pmm_free_pages() == before, "Physical frame count did not recover");
@@ -373,12 +378,75 @@ static void check_processes(void)
     printk("ELF: concurrent execution, rollback and reap verified\n");
 }
 
+#ifdef ZOS_TEST_PRESSURE
+#include "test_frames.h"
+
+static void check_pressure(void)
+{
+    const char *const args[] = {"counter", "P"};
+    const char *const bad[] = {"counter", NULL};
+    struct process p = {0};
+    struct address_space *kernel = address_space_current();
+    volatile struct counter_probe *probe;
+    uint32_t size = counter_elf_end - counter_elf_start;
+    uint32_t before = pmm_free_pages(), held = 0, budget, cr3;
+    void *block;
+
+    hold_free_frames(&held);
+    /* counter: directory, text, page table, BSS, user stack, kernel stack. */
+    for (budget = 0; budget < 6; ++budget) {
+        assert(pmm_free_pages() == budget, "Incorrect frame budget");
+        assert(process_spawn(&p, counter_elf_start, size, 2, args) == -1,
+               "Spawn succeeded without enough frames");
+        asm volatile ("mov %%cr3, %0" : "=r" (cr3));
+        assert(!p.main_thread && !p.space.directory && pmm_free_pages() == budget,
+               "Failed spawn retained resources");
+        assert(address_space_current() == kernel && cr3 == (uint32_t)kernel->directory,
+               "Failed spawn changed the active space");
+        release_frame(&held);
+    }
+    /* A bad argv element fails after the user stack is mapped. */
+    assert(process_spawn(&p, counter_elf_start, size, 2, bad) == -1 &&
+           !p.main_thread && !p.space.directory && pmm_free_pages() == 6,
+           "Argument rollback leaked resources");
+    block = kmalloc(PAGE_SIZE - 16);
+    assert(block, "Failed spawn leaked a thread object");
+    kfree(block);
+
+    assert(process_spawn(&p, counter_elf_start, size, 2, args) == 0 &&
+           !pmm_free_pages(), "Exact-budget retry failed");
+    release_frame(&held);
+    probe = (void *)address_space_map_user(&p.space, COUNTER_VA, 1);
+    assert(probe && !probe->progress && !probe->stop, "Dirty counter mailbox");
+    while (!probe->progress) {
+        assert(!process_finished(&p), "Pressure counter failed before progress");
+        asm volatile ("sti; hlt; cli" : : : "memory");
+    }
+    probe->stop = 1;
+    while (!process_finished(&p))
+        asm volatile ("sti; hlt; cli" : : : "memory");
+    assert(process_reap(&p) == 'P' && pmm_free_pages() == 7,
+           "Pressure counter teardown failed");
+    while (held)
+        release_frame(&held);
+    assert(pmm_free_pages() == before, "Pressure test leaked frames");
+    printk("Pressure: six allocation failures, rollback and retry verified\n");
+}
+#endif
+
 int kern_entry(void)
 {
     gdt_init();
     init_debug();
     console_clear();
     idt_init();
+#ifdef ZOS_TEST_TRACE
+    check_elf_trace();
+    return 0;
+#elif defined(ZOS_TEST_SCHEDULE)
+    check_kernel_trace();
+    return 0;
+#endif
     printk_color(rc_black, rc_green, "Hello, OS kernel!\n");
 #ifdef ZOS_TEST_EXCEPTIONS
     asm volatile ("int3" : : : "memory");
@@ -401,6 +469,10 @@ int kern_entry(void)
     heap_init();
     check_heap();
     check_threads();
+#ifdef ZOS_TEST_PRESSURE
+    check_pressure();
+    return 0;
+#endif
     check_address_spaces();
     check_user();
     check_user_preemption();

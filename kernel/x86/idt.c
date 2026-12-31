@@ -1,6 +1,7 @@
 #include "debug.h"
 #include "gdt.h"
 #include "idt.h"
+#include "kernel_trace.h"
 #include "irq.h"
 #include "user.h"
 #include "vmm.h"
@@ -80,6 +81,10 @@ static void syscall_dispatch(struct trap_frame *frame)
 
 void trap_dispatch(struct trap_frame *frame)
 {
+#ifdef ZOS_TEST_SCHEDULE
+    if ((frame->cs & 3) == 3)
+        trace_user_trap();
+#endif
     if (frame->vector >= IRQ_BASE && frame->vector < IRQ_BASE + 16) {
         irq_dispatch(frame->vector - IRQ_BASE, (frame->cs & 3) == 3);
         return;

@@ -1,4 +1,5 @@
 #include "pmm.h"
+#include "elf_trace.h"
 #include "debug.h"
 #include "string.h"
 
@@ -12,6 +13,13 @@ static unsigned int has(const uint8_t *bitmap, uint32_t page)
 {
     return bitmap[page / 8] & (1U << (page % 8));
 }
+
+#ifdef ZOS_TEST_TRACE
+int trace_frame_busy(uint32_t phys)
+{
+    return has(busy, phys / PAGE_SIZE);
+}
+#endif
 
 static void mark(uint8_t *bitmap, uint32_t page, int set)
 {

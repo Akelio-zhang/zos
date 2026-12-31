@@ -16,6 +16,12 @@ EXPECTED = {
                "hello ZOS", "echo: exit 0",
                "again", "echo: exit 0", "CPU exception 14: error=0x5",
                "ELF: concurrent execution, rollback and reap verified", "ZOS ready"],
+    "pressure": [
+        "Hello, OS kernel!",
+        "PMM: ",
+        "Threads: ",
+        "Pressure: six allocation failures, rollback and retry verified",
+    ],
     "exceptions": [
         "Hello, OS kernel!",
         "CPU exception 3: error=0x0",
@@ -63,6 +69,7 @@ def check(qemu, kernel, mode):
         dump = Path(directory) / "vga"
         with subprocess.Popen([
             qemu, "-kernel", kernel, "-display", "none", "-serial", "none",
+            *(["-m", "8M"] if mode == "pressure" else []),
             "-monitor", "none", "-nic", "none", "-no-reboot", "-qmp", "stdio",
         ], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
             try:
@@ -95,7 +102,7 @@ def check(qemu, kernel, mode):
                                 continue
                             if all(any(matches(line, s) for line in lines)
                                    for s in EXPECTED[mode]):
-                                forbidden = "System panic:" if mode == "normal" else "ZOS ready"
+                                forbidden = "ZOS ready" if mode == "exceptions" else "System panic:"
                                 if (forbidden not in screen and
                                         (mode != "normal" or any(
                                             line.startswith("PIT: ") and

@@ -186,3 +186,38 @@ round, then verify the full heap is available. Look for:
 
 This still uses single-CPU boot-owned processes. No user-visible PID,
 parent/child relationships, fork, exec or wait system calls are added.
+
+## P0–P2: model checks, low-memory tests and implementation traces
+
+    make check-tla      # scheduler, process lifetime, memory and PIT IRQ models
+    make check-tla-p1   # just the memory and timer models
+    make check-pressure # QEMU with 8 MiB, using real allocator exhaustion
+    make check-elf-trace # ELF allocation, rollback and teardown
+    make check-schedule  # process, preemption, CR3 and ESP0 replay
+    make check-trace     # both implementation trace suites
+    make check-contracts # source map and model configurations
+    make verify          # all model, boot, contract and trace checks
+
+The standalone check-tla target needs Java 21, curl and shasum, not an x86 toolchain.
+It downloads a checksum-pinned TLC jar into build/tla on first use.
+See formal/README.md for the bounded model, assumptions, source mapping
+and how to inspect a failing trace. Model checking the design is not a
+proof of the C and assembly implementation.
+
+The pressure boot is part of make check. It holds all idle frames, releases
+one per failed counter spawn, and checks rollback at budgets of 0-5 free
+frames. Six frames suffice to spawn; a seventh supplies the test mailbox.
+The same handle must make progress, exit and return every frame. This boot
+also reads the PIC in-service bit around the timer acknowledgement.
+
+The trace target needs both toolchains. TLC drives the real ELF loader
+through 14 success and failure cases. Two QEMU boots must yield identical
+events; TLC checks those events against Memory.Next. A second-fit allocator
+and a truncated trace must both be rejected. Inspect the recorded NDJSON
+and replay log in build/trace/actual/.
+
+The scheduler trace drives real Ring-3 processes and PIT preemption from a
+TLC-checked Boot plan, including allocation failures, a user page fault,
+handle reuse and different queue orders. Inspect build/schedule/actual/.
+The normal build contains neither trace driver. See formal/README.md for
+the mapping, coverage limits and how to review changes against a base commit.

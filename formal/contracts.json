@@ -1,0 +1,46 @@
+{
+  "Kernel": {
+    "implementation": [
+      "include/process.h", "include/thread.h", "kernel/user/process.c",
+      "kernel/sched/thread.c", "kernel/sched/thread_switch.s",
+      "kernel/x86/gdt.c", "kernel/x86/user_enter.s", "kernel/mm/vmm.c"
+    ],
+    "review": [
+      "formal/Kernel.tla", "formal/KernelCases.tla", "formal/KernelTrace.tla",
+      "formal/Faults.tla", "tests/kernel_trace.c", "tests/wrong_status.c"
+    ],
+    "workload": "KernelCases",
+    "replay": "KernelTrace",
+    "events": [
+      "Spawn", "Load", "RejectImage", "TCB", "NoTCB", "NoStack",
+      "Linked", "Publish", "Leave", "ReadStatus", "Unlink", "Destroy",
+      "Tick", "Schedule", "Skip", "Activate", "Restore", "Switch", "FirstEntry"
+    ]
+  },
+  "Memory": {
+    "implementation": [
+      "include/pmm.h", "include/vmm.h", "include/elf_user.h",
+      "kernel/mm/pmm.c", "kernel/mm/vmm.c", "kernel/user/elf_user.c", "user/user.ld"
+    ],
+    "review": [
+      "formal/Memory.tla", "formal/ELFCases.tla", "formal/ELFTrace.tla",
+      "formal/MemoryFaults.tla", "tests/elf_trace.c", "tests/second_fit.c"
+    ],
+    "workload": "ELFCases",
+    "replay": "ELFTrace",
+    "events": [
+      "Begin", "Directory", "Text", "Table", "Data", "Stack",
+      "Abort", "Publish", "Release", "Destroy"
+    ]
+  },
+  "Timer": {
+    "implementation": [
+      "include/irq.h", "kernel/x86/irq.c", "kernel/x86/idt.c",
+      "kernel/x86/exceptions.s", "kernel/sched/thread.c"
+    ],
+    "review": [
+      "formal/Timer.tla", "formal/TimerFaults.tla", "formal/KernelTrace.tla",
+      "tests/kernel_trace.c"
+    ]
+  }
+}
