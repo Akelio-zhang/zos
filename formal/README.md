@@ -251,3 +251,44 @@ source require a corresponding spec/driver review, or an explanation here
 if the abstraction remains unchanged. The path check is a review reminder:
 it cannot evaluate a justification or prove semantic equivalence. Keep
 the map current when moving code or adding new subsystem boundaries.
+
+## M7: blocked threads, Boot waits and PIT sleep
+
+Baseline ffcd90ac49e6a7d0ee2d8159a8330df4522e1166. The P0 Kernel and P1
+Timer models retain their original nonblocking workloads and assumptions.
+Their trace drivers never block Boot. Wait.tla separately projects the
+scheduler ring onto Boot (0), up to two workers (1, 2) and fallback idle
+(3). The projections do not prove a composition with CR3 or IRQ frames.
+
+The race is Boot checking a live target, losing the CPU to the target's
+exit, then registering too late. Check, Register and Block are separate
+actions. With IF clear the scheduler cannot intervene. LostSignal permits
+the intervening dispatch, yielding NoLostWake. Exit publishes 0 or 142
+before Wake, and Collect consumes the status once per Join episode.
+RunBlocked violates PickOK, WrongHead violates QueueOK and EarlyTimer
+violates TimerOK. See build/tla/<mutant>.log after make check-tla.
+
+Gate models FIFO registration, rechecks and individual dequeues, allowing
+more interleavings than a masked broadcast. Sleep and Timers bound each
+participant to one countdown (4 means unused, 3 or 2 is the initial delay).
+Pulse abstracts one acknowledged PIT tick while sleepers exist. Due threads
+wake in ring order before further dispatch. Schedule opportunities abstract
+the five-tick quantum. Deadlock checking stays enabled. Strong fairness
+per event kind assumes recurring scheduling opportunities, timer delivery,
+a cooperating producer and eventual target exit in these finite workloads.
+Service checks runnable progress, GateProgress checks eventual resumption,
+and Progress checks join and timer completion. No eventual exit is claimed
+for arbitrary programs. The model omits allocation, instruction timing,
+nested interrupts, cancellation and concurrent reapers.
+
+make check-wait runs tests/wait_trace.c twice under deterministic QEMU.
+Only ZOS_TEST_WAIT emits records. Dispatch observes the selected thread
+before the stack switch. Each masked event records the actor or selected
+CPU, payload and actual blocked mask. WaitTrace applies the same Step
+relation to every record and requires a completed episode at EOF.
+build/wait/actual/trace.ndjson contains the whole run. Per-case trace.ndjson
+and WaitTrace.log live under build/wait/{sender,fifo,normal,fault,late,
+idle,shared}. They exercise peer wake, requeue and broadcast, normal and
+faulting joins, exit before wait, idle wake and simultaneous expiry.
+lost-wake, truncated and wrong-mask must fail ReplayOK. The test also checks
+stack data, zero sleep, repeated wait, free frames and heap coalescing.

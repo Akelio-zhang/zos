@@ -4,11 +4,17 @@ set -eu
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 version=1.8.0
-sha256=649f217632db06cd5ae2f6e4fc82a0ea0872e6471f7b6b59fe19a3e02db5abdf
+original=649f217632db06cd5ae2f6e4fc82a0ea0872e6471f7b6b59fe19a3e02db5abdf
+# GitHub release asset 978605354 replaced the earlier v1.8.0 build.
+reissued=31fe0a81bb10c68f42b1a3fbfb9b3134122e866bfe6191869291b4d41a55191c
 jar="$out/tla2tools-$version.jar"
 
 verify() {
-    printf '%s  %s\n' "$sha256" "$1" | shasum -a 256 -c -
+    digest=$(shasum -a 256 < "$1")
+    case "${digest%% *}" in
+        "$original"|"$reissued") return 0 ;;
+        *) echo "Unexpected TLA+ tools checksum: $1" >&2; exit 1 ;;
+    esac
 }
 
 if [ ! -f "$jar" ]; then

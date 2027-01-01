@@ -221,3 +221,30 @@ TLC-checked Boot plan, including allocation failures, a user page fault,
 handle reuse and different queue orders. Inspect build/schedule/actual/.
 The normal build contains neither trace driver. See formal/README.md for
 the mapping, coverage limits and how to review changes against a base commit.
+
+## M7: Blocking, process waits, FIFO queues and PIT sleep
+
+The scheduler keeps blocked and exited threads in the ring but selects only
+runnable members. A permanent idle thread has a static kernel stack outside
+the ring. When no ordinary thread can run it executes HLT with IF set.
+The PIT checks sleepers after EOI and reschedules idle on every tick.
+Other threads retain the five-tick quantum. Sleep uses relative countdowns
+and scans the ring only while timers are outstanding (O(n) per tick).
+
+On one CPU, disable interrupts before testing a condition, keep them masked
+through thread_block(&queue), and retest in a loop on return. Use a stable,
+zero-initialized wait_queue. Update the condition before thread_wake_one
+(FIFO) or thread_wake_all with interrupts masked. Waking makes the target
+eligible for scheduling. The caller still owns the CPU. thread_sleep_ticks
+also requires IRQs off and returns with IRQs off. A zero delay returns
+immediately. Expiry determines eligibility, not the exact time of execution.
+
+Boot calls process_wait on a stable process handle with IRQs off. The
+target's completion queue lives in its thread. Exit and user faults publish
+status and wake Boot before switching away. Boot alone reaps and clears the
+handle. Waiting on an empty handle returns -1. elf_run uses this path.
+This is a kernel API for Boot-owned processes on one CPU. User waitpid,
+parent trees, SMP, cancellation and timed condition waits remain future work.
+
+Run make check-wait for the dedicated QEMU workloads and TLC replay.
+make check-trace and make verify include it. See formal/README.md for bounds.

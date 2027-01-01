@@ -42,5 +42,21 @@
       "formal/Timer.tla", "formal/TimerFaults.tla", "formal/KernelTrace.tla",
       "tests/kernel_trace.c"
     ]
+  },
+  "Wait": {
+    "implementation": [
+      "include/thread.h", "include/process.h", "kernel/sched/thread.c",
+      "kernel/user/process.c", "kernel/x86/irq.c"
+    ],
+    "review": [
+      "formal/Wait.tla", "formal/WaitTrace.tla", "formal/WaitFaults.tla",
+      "tests/wait_trace.c", "include/wait_trace.h", "scripts/check_wait.py"
+    ],
+    "workload": "Wait",
+    "replay": "WaitTrace",
+    "events": [
+      "Check", "Register", "Block", "Dispatch", "Exit",
+      "Wake", "Collect", "Sleep", "Pulse"
+    ]
   }
 }
