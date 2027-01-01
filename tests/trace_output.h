@@ -9,7 +9,7 @@ static void emit(const char *s)
         outb(0xe9, *s++);
 }
 
-static void number(uint32_t n)
+static inline void number(uint32_t n)
 {
     if (n >= 10)
         number(n / 10);

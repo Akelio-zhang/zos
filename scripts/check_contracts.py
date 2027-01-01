@@ -50,7 +50,7 @@ def check(base: str = "") -> None:
         spec = config(model)
         if "replay" not in entry:
             continue
-        driver = config(entry["workload"])
+        driver = config(entry["workload"]).replace(" SPECIFICATION ", " INIT ")
         replay = config(entry["replay"])
         if driver.partition(" INIT ")[0] != replay.partition(" INIT ")[0]:
             raise ValueError(f"{model}: generation and replay constants differ")

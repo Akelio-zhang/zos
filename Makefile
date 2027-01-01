@@ -19,6 +19,9 @@ OBJECTS += $(BUILD)/tests/elf_trace.o
 override CPPFLAGS += -DZOS_TEST_TRACE -I$(BUILD)
 MUTANT := $(BUILD)/tests/second_fit.o
 WRAP := pmm_alloc
+else ifeq ($(TRACE),wait)
+OBJECTS += $(BUILD)/tests/wait_trace.o
+override CPPFLAGS += -DZOS_TEST_WAIT -Itests
 else ifeq ($(TRACE),schedule)
 OBJECTS += $(BUILD)/tests/kernel_trace.o
 override CPPFLAGS += -DZOS_TEST_SCHEDULE -I$(BUILD)
@@ -79,7 +82,12 @@ check-contracts:
 	python3 scripts/check_contracts.py "$(CONTRACT_BASE)"
 
 .PHONY: check-elf-trace check-schedule
-check-trace: check-elf-trace check-schedule
+check-trace: check-elf-trace check-schedule check-wait
+
+.PHONY: check-wait
+check-wait:
+	$(MAKE) TRACE=wait BUILD=$(BUILD)/wait all
+	python3 scripts/check_wait.py "$(BUILD)" "$(QEMU)"
 
 check-schedule:
 	python3 scripts/check_trace.py generate-kernel "$(BUILD)"
