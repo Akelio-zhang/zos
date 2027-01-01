@@ -8,6 +8,7 @@
 #include "vmm.h"
 #include "heap.h"
 #include "thread.h"
+#include "wait_trace.h"
 #include "string.h"
 #include "user.h"
 #include "elf_user.h"
@@ -442,6 +443,9 @@ int kern_entry(void)
     idt_init();
 #ifdef ZOS_TEST_TRACE
     check_elf_trace();
+    return 0;
+#elif defined(ZOS_TEST_WAIT)
+    check_wait_trace();
     return 0;
 #elif defined(ZOS_TEST_SCHEDULE)
     check_kernel_trace();

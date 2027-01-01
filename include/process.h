@@ -17,6 +17,8 @@ struct process {
 int process_spawn(struct process *p, const uint8_t *image, uint32_t size,
                   int argc, const char *const argv[]);
 int process_finished(const struct process *p);
+/* Wait and reap once. An empty handle returns -1. */
+int process_wait(struct process *p);
 int process_reap(struct process *p);
 
 #endif

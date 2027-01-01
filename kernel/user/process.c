@@ -1,3 +1,4 @@
+#include "wait_trace.h"
 #include "process.h"
 #include "kernel_trace.h"
 #include "elf_user.h"
@@ -44,6 +45,19 @@ int process_reap(struct process *p)
     return status;
 }
 
+int process_wait(struct process *p)
+{
+    int status;
+
+    assert(irq_disabled(), "Wait with IRQs enabled");
+    if (!p->main_thread)
+        return -1;
+    thread_wait_exit(p->main_thread);
+    status = process_reap(p);
+    trace_wait("Collect", status);
+    return status;
+}
+
 /* Synchronous boot launches use the same scheduler and teardown path. */
 int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const argv[])
 {
@@ -51,7 +65,5 @@ int elf_run(const uint8_t *image, uint32_t size, int argc, const char *const arg
 
     if (process_spawn(&p, image, size, argc, argv) < 0)
         return -1;
-    while (!process_finished(&p))
-        asm volatile ("sti; hlt; cli" : : : "memory");
-    return process_reap(&p);
+    return process_wait(&p);
 }

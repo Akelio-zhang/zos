@@ -1,3 +1,4 @@
+#include "wait_trace.h"
 #include "thread.h"
 #include "kernel_trace.h"
 #include "vmm.h"
@@ -9,6 +10,8 @@
 #include "irq.h"
 #include "debug.h"
 
+enum state { RUNNABLE, RUNNING, BLOCKED, EXITED };
+
 struct thread {
     uint32_t sp;
     uint32_t stack;
@@ -18,18 +21,46 @@ struct thread {
     volatile uint32_t preemptions;
     int status;
     void (*fn)(void);
-    volatile int exited;
+    volatile enum state state;
+    struct wait_queue completion;
+    struct thread *wait_next;
+    uint32_t remaining;
     struct thread *next;
 };
 
-static struct thread boot;
+static struct thread boot, idle;
+static uint32_t idle_stack[PAGE_SIZE / sizeof(uint32_t)] __attribute__((aligned(16)));
+static unsigned int sleepers;
 static struct thread *current;
 extern void thread_switch(uint32_t *old_sp, uint32_t next_sp);
 extern void thread_trampoline(void);
 
+static void prepare_stack(struct thread *t)
+{
+    uint32_t *sp = (uint32_t *)(t->stack + PAGE_SIZE);
+    *--sp = (uint32_t)thread_trampoline;
+    *--sp = 0; /* EBP */
+    *--sp = 0; /* EBX */
+    *--sp = 0; /* ESI */
+    *--sp = 0; /* EDI */
+    t->sp = (uint32_t)sp;
+}
+
+static void idle_loop(void)
+{
+    for (;;)
+        asm volatile ("hlt" : : : "memory");
+}
+
 void threads_init(void)
 {
+    boot.state = RUNNING;
     boot.next = &boot;
+    /* Permanent fallback outside the ring, even under PMM pressure. */
+    idle.stack = (uint32_t)idle_stack;
+    idle.fn = idle_loop;
+    idle.space = address_space_current();
+    prepare_stack(&idle);
     current = &boot;
 }
 
@@ -42,7 +73,7 @@ unsigned int trace_queue(struct trace_node *nodes)
     do {
         assert(t && n <= TRACE_PROCS, "Invalid trace ring");
         nodes[n++] = (struct trace_node){t, t->space, t->stack,
-                                         t == current, t->exited, t->status};
+                                         t == current, t->state == EXITED, t->status};
         t = t->next;
     } while (t != &boot);
     return n;
@@ -52,7 +83,6 @@ unsigned int trace_queue(struct trace_node *nodes)
 static struct thread *allocate_thread(void)
 {
     struct thread *t;
-    uint32_t *sp;
     struct thread *tail;
 
     /* The new node becomes visible before its entry context is filled. */
@@ -69,13 +99,7 @@ static struct thread *allocate_thread(void)
         return NULL;
     }
 
-    sp = (uint32_t *)(t->stack + PAGE_SIZE);
-    *--sp = (uint32_t)thread_trampoline;
-    *--sp = 0; /* EBP */
-    *--sp = 0; /* EBX */
-    *--sp = 0; /* ESI */
-    *--sp = 0; /* EDI */
-    t->sp = (uint32_t)sp;
+    prepare_stack(t);
 
     for (tail = &boot; tail->next != &boot; tail = tail->next)
         ;
@@ -120,13 +144,13 @@ unsigned int thread_user_preemptions(const struct thread *t)
 
 int thread_status(const struct thread *t)
 {
-    assert(t->exited, "Reading live thread status");
+    assert(t->state == EXITED, "Reading live thread status");
     return t->status;
 }
 
 int thread_finished(const struct thread *t)
 {
-    return t->exited;
+    return t->state == EXITED;
 }
 
 /* Create/reap run in the boot thread with IRQs disabled. */
@@ -134,7 +158,7 @@ void thread_reap(struct thread *t)
 {
     struct thread *prev = &boot;
     assert(current == &boot && irq_disabled(), "Unsafe thread reap");
-    assert(t != current && t != &boot && t->exited, "Reaping a running thread");
+    assert(t != current && t != &boot && t->state == EXITED, "Reaping a running thread");
     while (prev->next != t && prev->next != &boot)
         prev = prev->next;
     assert(prev->next == t, "Unknown thread");
@@ -143,13 +167,58 @@ void thread_reap(struct thread *t)
     kfree(t);
 }
 
+#ifdef ZOS_TEST_WAIT
+#include "trace_output.h"
+
+static unsigned int wait_id(const struct thread *target)
+{
+    const struct thread *t = &boot;
+    unsigned int i = 0;
+    if (target == &idle)
+        return 3;
+    while (t != target) {
+        t = t->next;
+        ++i;
+        assert(t != &boot && i < 3, "Unknown wait trace thread");
+    }
+    return i;
+}
+
+void trace_wait(const char *event, unsigned int value)
+{
+    struct thread *t = &boot;
+    unsigned int mask = 0;
+    assert(irq_disabled(), "Exposed wait transition");
+    do {
+        if (t->state == BLOCKED)
+            mask |= 1U << wait_id(t);
+        t = t->next;
+    } while (t != &boot);
+    emit("{\"event\":\""); emit(event);
+    emit("\",\"v\":"); number(value);
+    emit(",\"cpu\":"); number(wait_id(current));
+    emit(",\"blocked\":"); number(mask);
+    emit("}\n");
+}
+#endif
+
 static void schedule(int from_user)
 {
-    struct thread *prev = current, *next = prev->next;
+    struct thread *prev = current;
+    struct thread *start = prev == &idle ? &boot : prev->next;
+    struct thread *next = start;
 
-    assert(irq_disabled() && !boot.exited, "Unsafe scheduling state");
-    while (next->exited)
+    assert(irq_disabled() && boot.state != EXITED, "Unsafe scheduling state");
+    if (prev->state == RUNNING)
+        prev->state = RUNNABLE;
+    while (next->state != RUNNABLE) {
         next = next->next;
+        if (next == start) {
+            next = &idle;
+            break;
+        }
+    }
+    next->state = RUNNING;
     if (next == prev) {
         trace_kernel("Skip", 0);
         return;
@@ -170,6 +239,7 @@ static void schedule(int from_user)
         ++prev->preemptions;
     }
     current = next;
+    trace_wait("Dispatch", wait_id(next));
     trace_kernel("Schedule", 0);
     if (prev->space != next->space)
         address_space_activate(next->space);
@@ -179,16 +249,99 @@ static void schedule(int from_user)
     thread_switch(&prev->sp, next->sp);
     trace_kernel("Switch", 0);
     /* This call returns on prev's stack when a later switch resumes it. */
-    assert(current == prev && !prev->exited && irq_disabled(),
+    assert(current == prev && prev->state == RUNNING && irq_disabled(),
            "Resumed wrong thread");
     assert(address_space_current() == prev->space && gdt_get_esp0() == prev->esp0,
            "Wrong address space or ESP0 on resume");
 }
 
+static void park(void)
+{
+    assert(current != &idle && current->state == RUNNING, "Invalid park");
+    current->state = BLOCKED;
+    trace_wait("Block", 0);
+    schedule(0);
+}
+
+static void wake(struct thread *t)
+{
+    assert(t->state == BLOCKED && !t->remaining && !t->wait_next, "Invalid wake");
+    t->state = RUNNABLE;
+    trace_wait("Wake", wait_id(t));
+}
+
+void thread_block(struct wait_queue *q)
+{
+    assert(irq_disabled() && !current->wait_next, "Unsafe wait");
+    if (q->tail)
+        q->tail->wait_next = current;
+    else
+        q->head = current;
+    q->tail = current;
+    trace_wait("Register", 0);
+    park();
+}
+
+struct thread *thread_wake_one(struct wait_queue *q)
+{
+    struct thread *t;
+
+    assert(irq_disabled(), "Unsafe wake");
+    t = q->head;
+    if (t) {
+        q->head = t->wait_next;
+        if (!q->head)
+            q->tail = NULL;
+        t->wait_next = NULL;
+        wake(t);
+    }
+    return t;
+}
+
+void thread_wake_all(struct wait_queue *q)
+{
+    while (thread_wake_one(q))
+        ;
+}
+
+void thread_wait_exit(struct thread *target)
+{
+    assert(current == &boot && target != current && irq_disabled(), "Unsafe join");
+    while (!thread_finished(target)) {
+        trace_wait("Check", 0);
+        thread_block(&target->completion);
+    }
+}
+
+void thread_sleep_ticks(uint32_t ticks)
+{
+    assert(irq_disabled(), "Unsafe sleep");
+    if (!ticks)
+        return;
+    current->remaining = ticks;
+    ++sleepers;
+    trace_wait("Sleep", ticks);
+    park();
+}
+
 void threads_on_tick(int from_user)
 {
+    struct thread *t;
+
     trace_kernel("Tick", from_user);
-    if (current && pit_ticks() % 5 == 0)
+    /* Relative countdowns avoid deadline ordering at PIT counter wrap. */
+    if (sleepers) {
+        trace_wait("Pulse", 0);
+        t = &boot;
+        do {
+            if (t->remaining && !--t->remaining) {
+                --sleepers;
+                wake(t);
+            }
+            t = t->next;
+        } while (t != &boot);
+    }
+    if (current && (current == &idle || pit_ticks() % 5 == 0))
         schedule(from_user);
 }
 
@@ -204,7 +357,9 @@ void thread_run(void)
                "Invalid first user entry");
         current->status = user_enter(current->user_pc, current->user_sp);
     }
-    current->exited = 1;
+    current->state = EXITED;
+    trace_wait("Exit", current->status);
+    thread_wake_all(&current->completion);
     trace_kernel("Leave", current->status);
     schedule(0);
     panic("Exited thread ran again");
