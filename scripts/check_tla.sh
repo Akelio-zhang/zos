@@ -24,7 +24,7 @@ expect_violation() {
 }
 
 shift
-if [ "$#" -eq 0 ]; then set -- Kernel Memory Timer; fi
+if [ "$#" -eq 0 ]; then set -- Kernel Memory Timer Wait; fi
 for model do
     echo "Checking $model"
     tlc "$model"
@@ -42,6 +42,12 @@ for model do
             expect_violation Candidates UseReserved ReservedSafe
             expect_violation Clear SkipZero ZeroOnReuse
             expect_violation UndoPending LeakPending FrameAccounting
+            ;;
+        Wait)
+            expect_violation Interruptible LostSignal NoLostWake
+            expect_violation SkipBlocked RunBlocked PickOK
+            expect_violation KeepFIFO WrongHead QueueOK
+            expect_violation OnTime EarlyTimer TimerOK
             ;;
         Timer)
             expect_violation AfterEOI MissEOI AckBeforeDispatch
